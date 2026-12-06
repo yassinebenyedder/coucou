@@ -21,7 +21,7 @@ registerHooks({
 
 const idle = {
   phase: "idle", edge: "bottom", key: "right_ctrl", noteStartedAt: null,
-  announcement: null, enabled: false, voice: null,
+  announcement: null, enabled: false,
 };
 const invoke = internals.invoke;
 let root;
@@ -117,12 +117,11 @@ test("active dictation phases remain visible while the preference is off", async
   }
 });
 
-test("a recording, announcement or voice session keeps the disabled pill visible", async (context) => {
+test("a recording or announcement keeps the disabled pill visible", async (context) => {
   await boot(context);
   for (const activity of [
     { noteStartedAt: Date.now() - 1000 },
     { announcement: { id: 1, icon: "check", tint: "green", text: "Test announcement" } },
-    { voice: { phase: "listening", heard: "", answer: "" } },
   ]) {
     emit("pill-state", { ...idle, ...activity });
     shown();

@@ -4,14 +4,16 @@
 // While it is on, the microphone is open and a cheap energy detector cuts what
 // you say into stretches; only a stretch of speech goes to Parakeet, on this
 // computer, and only a stretch that starts with « OK Coucou » goes further:
-// what you said after it goes to Claude with your own key (brain.rs), never
-// the audio. Mochi shows it all in the pill at the bottom of the screen —
-// listening, thinking, then the answer, said out loud by the system's voice
-// (the pill's speechSynthesis) or ElevenLabs with your key.
+// « Hey » on its own also wakes it. What you said after the wake word goes to
+// the user's own OpenCode over ACP (acp.rs),
+// never the audio. Mochi shows it all in the pill at the bottom of the screen —
+// listening, thinking as the answer streams in, then speaking it with the
+// system's voice (the pill's speechSynthesis) or ElevenLabs with the user's key.
 //
 // It stops listening while you dictate, while a call is recorded and while it
 // speaks itself.
 
+pub mod acp;
 pub mod brain;
 pub mod wake;
 
@@ -42,6 +44,9 @@ pub struct VoiceView {
 
 struct Running {
     stop: Arc<AtomicBool>,
+    /// The listening thread tells us it has stopped, so quitting can wait for
+    /// the OpenCode child to be closed rather than leaving it behind.
+    done: mpsc::Receiver<()>,
 }
 
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
@@ -53,9 +58,10 @@ fn pending() -> &'static Mutex<HashMap<u64, mpsc::Sender<String>>> {
 }
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Whether « OK Coucou » can run: the voice model and a Claude key.
+/// Whether « OK Coucou » can run: the English voice model and the user's
+/// OpenCode. No API key of Coucou's own is involved.
 pub fn requirements_met() -> bool {
-    speech::is_ready() && crate::secrets::present(crate::claude::KEY)
+    speech::is_ready() && acp::available()
 }
 
 /// Starts or stops listening to follow the preference.
@@ -67,9 +73,17 @@ pub fn sync(app: &AppHandle) {
             let stop = Arc::new(AtomicBool::new(false));
             let app2 = app.clone();
             let stop2 = stop.clone();
-            std::thread::Builder::new().name("coucou-voice".into()).spawn(move || run(app2, stop2)).ok();
-            *running = Some(Running { stop });
+            let (done, finished) = mpsc::channel();
+            std::thread::Builder::new()
+                .name("coucou-voice".into())
+                .spawn(move || {
+                    run(app2, stop2);
+                    let _ = done.send(());
+                })
+                .ok();
+            *running = Some(Running { stop, done: finished });
             speech::preload();
+            speech::preload_tts();
             crate::log::line("voice: « OK Coucou » listening");
         }
         (false, true) => {
@@ -86,6 +100,18 @@ pub fn sync(app: &AppHandle) {
     }
 }
 
+/// Stops listening and waits (briefly) for the OpenCode child to be closed.
+/// Called when Coucou quits.
+pub fn shutdown() {
+    let running = RUNNING.lock().unwrap().take();
+    if let Some(running) = running {
+        running.stop.store(true, Ordering::Relaxed);
+        // A prompt that is in flight gets CANCEL_GRACE to end; quitting waits
+        // for it rather than leaving OpenCode behind.
+        let _ = running.done.recv_timeout(Duration::from_secs(6));
+    }
+}
+
 /// « OK Coucou » is listening (the voice model stays loaded).
 pub fn is_listening() -> bool {
     RUNNING.lock().unwrap().is_some()
@@ -93,14 +119,27 @@ pub fn is_listening() -> bool {
 
 /// Starts again on another microphone.
 pub fn restart(app: &AppHandle) {
-    if let Some(r) = RUNNING.lock().unwrap().take() {
-        r.stop.store(true, Ordering::Relaxed);
+    match RUNNING.lock().unwrap().take() {
+        Some(running) => {
+            running.stop.store(true, Ordering::Relaxed);
+            let app = app.clone();
+            // Do not hold the settings window for a prompt that is ending:
+            // wait for the old thread, then start the new one.
+            std::thread::Builder::new()
+                .name("coucou-voice-restart".into())
+                .spawn(move || {
+                    let _ = running.done.recv_timeout(Duration::from_secs(6));
+                    sync(&app);
+                })
+                .ok();
+        }
+        None => sync(app),
     }
-    sync(app);
 }
 
+/// The voice conversation lives in the top island, not in the dictation pill.
 fn show(app: &AppHandle, view: Option<VoiceView>) {
-    pill::update(app, |s| s.voice = view);
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, "voice-view", view);
 }
 
 enum Mode {
@@ -108,8 +147,41 @@ enum Mode {
     Wake,
     /// Heard « OK Coucou » alone: what comes next is the question.
     Command { text: String, until: Instant },
-    /// Coucou asked something back: an answer comes without « OK Coucou ».
+    /// Coucou answered: the next turn comes without « OK Coucou ».
     FollowUp { until: Instant },
+}
+
+/// How long Coucou keeps listening after the last thing said.
+const CONVERSATION_IDLE: Duration = Duration::from_secs(15);
+/// Silence that ends a question: 60 frames of 30 ms, so a breath does not
+/// cut a long sentence in two.
+const QUESTION_HANGOVER: usize = 60;
+
+/// The browse relay refuses `page.bringToFront` unless it was started with
+/// this environment variable. Restart it once with the permission; browse
+/// keeps its tabs open across a restart. The user asked for media tabs to come
+/// to the front, and only the voice prompt calls bringToFront.
+fn prepare_browser_foreground() {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let Some(browse) = crate::platform::cli_candidates("browse").into_iter().next() else { return };
+    let mut cmd = std::process::Command::new(browse);
+    cmd.arg("restart")
+        .env("OPENCODE_BROWSER_ALLOW_FOREGROUND", "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    crate::platform::no_console(&mut cmd);
+    match cmd.output() {
+        Ok(out) if out.status.success() => crate::log::line("voice: browser tabs may come to the front"),
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            crate::log::line(format!("voice: browser relay restart failed: {err}"));
+        }
+        Err(err) => crate::log::line(format!("voice: browser relay restart failed: {err}")),
+    }
 }
 
 fn run(app: AppHandle, stop: Arc<AtomicBool>) {
@@ -126,16 +198,21 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             return;
         }
     };
+    prepare_browser_foreground();
     let mut vad = wake::Vad::default();
     let mut mode = Mode::Wake;
-    let mut brain = brain::Brain::default();
+    let mut brain = brain::Brain::new(stop.clone());
     let mut hide_at: Option<Instant> = None;
+    let mut followup_speech = false;
     // Silence for the question that follows « OK Coucou » (flow/hush.rs).
     let mut hush: Option<crate::flow::hush::Guard> = None;
     let quiet = || crate::flow::get(&app).is_some_and(|f| f.store.lock().unwrap().prefs.mute_others);
     while !stop.load(Ordering::Relaxed) {
         // Listening for a question or an answer: the other apps are quiet.
-        let asking = matches!(mode, Mode::Command { .. } | Mode::FollowUp { .. });
+        // In follow-up, only while a question is actually being heard, so the
+        // music Coucou just started is not muted during the idle window.
+        let asking = matches!(mode, Mode::Command { .. })
+            || (matches!(mode, Mode::FollowUp { .. }) && vad.in_speech());
         if asking && hush.is_none() {
             hush = crate::flow::hush::hush(quiet());
         } else if !asking {
@@ -147,18 +224,37 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         let now = Instant::now();
-        // The pill's last answer goes away after a while.
+        // Keep the follow-up window open while there is speech, and note it
+        // when a new burst starts (useful in the log when testing a device).
+        let speaking_now = vad.in_speech();
+        if matches!(mode, Mode::FollowUp { .. }) && speaking_now && !followup_speech {
+            crate::log::line("voice: follow-up hears speech");
+        }
+        followup_speech = speaking_now;
+        // An error message goes away after a while.
         if hide_at.is_some_and(|t| now > t) {
             hide_at = None;
             show(&app, None);
         }
-        match &mode {
-            Mode::Command { until, .. } | Mode::FollowUp { until } if now > *until => {
-                mode = Mode::Wake;
-                vad.hangover = 25;
-                show(&app, None);
+        // Never close while the user is talking: while speech is present, push
+        // the 15 s idle deadline forward. Only silence starts the countdown.
+        if let Mode::Command { until, .. } | Mode::FollowUp { until } = &mut mode {
+            if vad.in_speech() {
+                *until = now + CONVERSATION_IDLE;
             }
-            _ => {}
+        }
+        let expired = !vad.in_speech()
+            && match &mode {
+                Mode::Command { until, .. } | Mode::FollowUp { until } => now > *until,
+                Mode::Wake => false,
+            };
+        if expired {
+            crate::log::line("voice: follow-up ended after 15 s of silence");
+            mode = Mode::Wake;
+            vad.hangover = 25;
+            followup_speech = false;
+            hide_at = None;
+            show(&app, None);
         }
         // Dictation and calls have the microphone: Coucou doesn't listen meanwhile.
         if pill::dictating(&app) || crate::notes::is_recording(&app) {
@@ -177,15 +273,15 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             let question = match &mut mode {
                 Mode::Wake => match wake::after_wake(&heard) {
                     Some(rest) => {
-                        crate::log::line("voice: « OK Coucou » heard");
+                        crate::log::line("voice: wake word heard");
                         hide_at = None;
                         if crate::flow::text::word_count(&rest) >= 2 {
                             Some(rest)
                         } else {
                             show(&app, Some(VoiceView { phase: "listening".into(), heard: rest.clone(), answer: String::new() }));
-                            mode = Mode::Command { text: rest, until: now + Duration::from_secs(7) };
+                            mode = Mode::Command { text: rest, until: now + CONVERSATION_IDLE };
                             // A question may come with pauses in it.
-                            vad.hangover = 40;
+                            vad.hangover = QUESTION_HANGOVER;
                             None
                         }
                     }
@@ -200,17 +296,45 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             let Some(question) = question else { continue };
             mode = Mode::Wake;
             vad.hangover = 25;
+            hide_at = None;
             show(&app, Some(VoiceView { phase: "thinking".into(), heard: question.clone(), answer: String::new() }));
-            let reply = brain.respond(&app, &question);
-            let answer = reply.as_ref().map(|r| r.text.clone()).unwrap_or_default();
+            // OpenCode's answer grows in the pill while it writes.
+            let mut streamed = String::new();
+            let reply = brain.respond(&app, &question, &mut |text| {
+                if text != streamed {
+                    streamed = text.to_string();
+                    show(&app, Some(VoiceView { phase: "thinking".into(), heard: question.clone(), answer: text.to_string() }));
+                }
+            });
+            let reply = match reply {
+                Ok(reply) => reply,
+                Err(err) => {
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    crate::log::line(format!("voice: {err}"));
+                    show(&app, Some(VoiceView { phase: "speaking".into(), heard: question, answer: err.clone() }));
+                    vad.reset();
+                    hide_at = None;
+                    mode = Mode::FollowUp { until: Instant::now() + CONVERSATION_IDLE };
+                    vad.hangover = QUESTION_HANGOVER;
+                    show(&app, Some(VoiceView { phase: "listening".into(), heard: String::new(), answer: err }));
+                    continue;
+                }
+            };
+            let answer = reply.text;
             if answer.is_empty() {
-                let done = reply.is_some_and(|r| r.acted);
+                let message = crate::i18n::t("OpenCode didn't answer.");
                 show(&app, Some(VoiceView {
                     phase: "speaking".into(),
                     heard: question,
-                    answer: if done { "✓".into() } else { crate::i18n::t("Coucou couldn't answer: check your Claude key in Notch → Chat.") },
+                    answer: message.clone(),
                 }));
-                hide_at = Some(Instant::now() + Duration::from_secs(5));
+                vad.reset();
+                hide_at = None;
+                mode = Mode::FollowUp { until: Instant::now() + CONVERSATION_IDLE };
+                vad.hangover = QUESTION_HANGOVER;
+                show(&app, Some(VoiceView { phase: "listening".into(), heard: String::new(), answer: message }));
                 continue;
             }
             show(&app, Some(VoiceView { phase: "speaking".into(), heard: question.clone(), answer: answer.clone() }));
@@ -218,13 +342,11 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             vad.reset();
             // Drop what the microphone heard of Coucou's own voice.
             while rx.try_recv().is_ok() {}
-            if answer.trim_end().ends_with('?') {
-                mode = Mode::FollowUp { until: Instant::now() + Duration::from_secs(8) };
-                vad.hangover = 40;
-                show(&app, Some(VoiceView { phase: "listening".into(), heard: String::new(), answer }));
-            } else {
-                hide_at = Some(Instant::now() + Duration::from_secs(6));
-            }
+            mode = Mode::FollowUp { until: Instant::now() + CONVERSATION_IDLE };
+            vad.hangover = QUESTION_HANGOVER;
+            hide_at = None;
+            crate::log::line("voice: listening for a follow-up");
+            show(&app, Some(VoiceView { phase: "listening".into(), heard: String::new(), answer }));
         }
     }
     capture.stop();
@@ -239,8 +361,10 @@ struct Say {
     id: u64,
     text: String,
     lang: Option<&'static str>,
-    /// ElevenLabs' MP3, base64.
+    /// ElevenLabs' MP3 or the natural voice's WAV, base64.
     audio: Option<String>,
+    /// "audio/mpeg" for ElevenLabs, "audio/wav" for Lessac.
+    mime: Option<&'static str>,
     gender: String,
 }
 
@@ -256,11 +380,29 @@ fn speak(app: &AppHandle, text: &str) {
         std::thread::sleep(Duration::from_millis(1500));
         return;
     }
-    let audio = if output == "elevenlabs" { elevenlabs(text, &gender).map(|mp3| base64(&mp3)) } else { None };
+    let lang = wake::speech_lang(text);
+    let cloud = if output == "elevenlabs" {
+        elevenlabs(text, &gender).map(|mp3| (base64(&mp3), Some("audio/mpeg")))
+    } else {
+        None
+    };
+    // Lessac is an English voice: a French answer keeps the system voice.
+    let local = if cloud.is_none() && lang.is_none() {
+        crate::speech::tts_say(text).map(|wav| (base64(&wav), Some("audio/wav")))
+    } else {
+        None
+    };
+    let (audio, mime) = cloud.or(local).map_or((None, None), |(audio, mime)| {
+        crate::log::line(format!("voice: speaking with {}", if mime == Some("audio/wav") { "Lessac" } else { "ElevenLabs" }));
+        (Some(audio), mime)
+    });
+    if audio.is_none() {
+        crate::log::line("voice: no audio, using the system voice");
+    }
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     pending().lock().unwrap().insert(id, tx);
-    let _ = app.emit_to(pill::LABEL, "voice-say", Say { id, text: text.into(), lang: wake::speech_lang(text), audio, gender });
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, "voice-say", Say { id, text: text.into(), lang, audio, mime, gender });
     let words = crate::flow::text::word_count(text) as u64;
     let _ = rx.recv_timeout(Duration::from_millis(4000 + words * 600));
     pending().lock().unwrap().remove(&id);
@@ -366,9 +508,9 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
-// ── The tools ─────────────────────────────────────────────────────────────────
+// ── The island ────────────────────────────────────────────────────────────────
 
-/// Asks the island (it knows the pills and the services' data) and waits for its answer.
+/// Asks the island what it knows (the pills shown now) and waits for its answer.
 pub fn ask_island(app: &AppHandle, kind: &str, input: Value) -> Option<String> {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
@@ -377,151 +519,6 @@ pub fn ask_island(app: &AppHandle, kind: &str, input: Value) -> Option<String> {
     let answer = rx.recv_timeout(Duration::from_secs(5)).ok();
     pending().lock().unwrap().remove(&id);
     answer
-}
-
-/// Runs one of Claude's tools: what goes back to Claude, and whether something changed.
-pub fn run_tool(app: &AppHandle, name: &str, input: &Value) -> (String, bool) {
-    match name {
-        "pills" => {
-            let answer = ask_island(app, "pills", input.clone()).unwrap_or_else(|| "the island did not answer".into());
-            let acted = input["action"].as_str() != Some("list") && !answer.contains("unknown");
-            (answer, acted)
-        }
-        "service_info" => (ask_island(app, "info", json!({})).unwrap_or_else(|| "no data".into()), false),
-        "music" => music(app, input),
-        "open_app" => open_app(input["name"].as_str().unwrap_or("")),
-        "prepare_email" => {
-            let to = input["recipient"].as_str().unwrap_or("").trim().to_string();
-            if !to.contains('@') {
-                return ("No email address: ask the user to spell it.".into(), false);
-            }
-            let enc = |s: &str| -> String {
-                s.bytes()
-                    .map(|b| match b {
-                        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-                        _ => format!("%{b:02X}"),
-                    })
-                    .collect()
-            };
-            let url = format!(
-                "mailto:{}?subject={}&body={}",
-                enc(&to).replace("%40", "@"),
-                enc(input["subject"].as_str().unwrap_or("")),
-                enc(input["body"].as_str().unwrap_or(""))
-            );
-            crate::platform::open_url(&url);
-            (format!("The mail app opened with the email to {to}. Nothing is sent until the user sends it."), true)
-        }
-        _ => (format!("unknown tool {name}"), false),
-    }
-}
-
-fn music(app: &AppHandle, input: &Value) -> (String, bool) {
-    let action = input["action"].as_str().unwrap_or("");
-    let (control, value) = match action {
-        "play_pause" => ("playPause", None),
-        "next" => ("next", None),
-        "previous" => ("previous", None),
-        "set_volume" => ("volume", Some(input["volume"].as_f64().unwrap_or(50.0).clamp(0.0, 100.0))),
-        "search" => {
-            let q = input["query"].as_str().unwrap_or("").trim();
-            if q.is_empty() {
-                return ("missing query".into(), false);
-            }
-            let encoded: String = q.chars().map(|c| if c.is_alphanumeric() { c.to_string() } else { "%20".into() }).collect();
-            crate::platform::open_url(&format!("spotify:search:{encoded}"));
-            return (format!("Spotify opened on a search for {q}: the user picks what to play."), true);
-        }
-        _ => return ("unknown action".into(), false),
-    };
-    let app2 = app.clone();
-    let done = tauri::async_runtime::block_on(crate::spotify::spotify_control(app2, control.into(), value));
-    if done {
-        ("done".into(), true)
-    } else {
-        ("Spotify is not running or not playing: tell the user to open it.".into(), false)
-    }
-}
-
-/// Opens an app whose name matches: a Start menu shortcut on Windows, a
-/// .desktop entry on Linux. Nothing else is ever run.
-fn open_app(name: &str) -> (String, bool) {
-    let wanted = wake::normalize(name);
-    if wanted.is_empty() {
-        return ("no name".into(), false);
-    }
-    match find_app(&wanted) {
-        Some((label, launch)) => {
-            launch();
-            (format!("{label} opened"), true)
-        }
-        None => (format!("No app named {name} on this computer."), false),
-    }
-}
-
-#[cfg(windows)]
-fn find_app(wanted: &str) -> Option<(String, Box<dyn FnOnce()>)> {
-    let mut roots = Vec::new();
-    if let Some(p) = std::env::var_os("APPDATA") {
-        roots.push(std::path::PathBuf::from(p).join("Microsoft\\Windows\\Start Menu\\Programs"));
-    }
-    if let Some(p) = std::env::var_os("ProgramData") {
-        roots.push(std::path::PathBuf::from(p).join("Microsoft\\Windows\\Start Menu\\Programs"));
-    }
-    let mut best: Option<(usize, std::path::PathBuf)> = None;
-    let mut stack = roots;
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for e in entries.flatten() {
-            let path = e.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
-                let stem = wake::normalize(&path.file_stem().unwrap_or_default().to_string_lossy());
-                let score = if stem == wanted { 0 } else if stem.starts_with(wanted) { 1 } else if stem.contains(wanted) { 2 } else { continue };
-                if best.as_ref().is_none_or(|(s, p)| score < *s || (score == *s && path.as_os_str().len() < p.as_os_str().len())) {
-                    best = Some((score, path));
-                }
-            }
-        }
-    }
-    let (_, path) = best?;
-    let label = path.file_stem()?.to_string_lossy().to_string();
-    Some((label, Box::new(move || crate::platform::reveal_folder(&path.to_string_lossy()))))
-}
-
-#[cfg(target_os = "linux")]
-fn find_app(wanted: &str) -> Option<(String, Box<dyn FnOnce()>)> {
-    let mut dirs = vec![std::path::PathBuf::from("/usr/share/applications"), std::path::PathBuf::from("/var/lib/flatpak/exports/share/applications")];
-    dirs.push(crate::platform::home_dir().join(".local/share/applications"));
-    dirs.push(crate::platform::home_dir().join(".local/share/flatpak/exports/share/applications"));
-    let mut best: Option<(usize, String, String)> = None;
-    for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for e in entries.flatten() {
-            let path = e.path();
-            if path.extension().is_none_or(|x| x != "desktop") {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(&path) else { continue };
-            if text.lines().any(|l| l.trim() == "NoDisplay=true") {
-                continue;
-            }
-            let Some(app_name) = text.lines().find_map(|l| l.strip_prefix("Name=")).map(str::trim) else { continue };
-            let n = wake::normalize(app_name);
-            let score = if n == wanted { 0 } else if n.starts_with(wanted) { 1 } else if n.contains(wanted) { 2 } else { continue };
-            let id = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
-            if best.as_ref().is_none_or(|(s, _, _)| score < *s) {
-                best = Some((score, app_name.to_string(), id));
-            }
-        }
-    }
-    let (_, label, id) = best?;
-    Some((label, Box::new(move || {
-        let mut cmd = std::process::Command::new("gtk-launch");
-        cmd.arg(&id);
-        let _ = crate::platform::no_console(&mut cmd).spawn();
-    })))
 }
 
 #[cfg(test)]
@@ -559,10 +556,13 @@ mod with_models {
         let path = std::env::var("COUCOU_TEST_WAKE_WAV").expect("COUCOU_TEST_WAKE_WAV");
         let bytes = std::fs::read(&path).unwrap();
         let rate = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
-        let pcm: Vec<f32> = bytes[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+        let pcm = crate::speech::audio::read_wav(std::path::Path::new(&path)).unwrap();
         let mut r = crate::speech::audio::Resampler::new(rate);
         let mut samples = Vec::new();
         r.process(&pcm, &mut samples);
+        // A recording usually ends a moment after the last word; the VAD needs
+        // that silence to hand the stretch over.
+        samples.resize(samples.len() + crate::speech::SAMPLE_RATE as usize, 0.0);
         let mut vad = super::wake::Vad::default();
         let mut heard = Vec::new();
         for chunk in samples.chunks(1600) {

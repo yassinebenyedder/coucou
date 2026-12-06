@@ -68,7 +68,9 @@ export type ModelState =
 
 export interface ModelsStatus {
   parakeet: ModelState;
+  tts: ModelState;
   downloadMb: number;
+  ttsMb: number;
 }
 
 export interface FlowStatus {
@@ -77,6 +79,8 @@ export interface FlowStatus {
   /** "ok", or why the key can't be watched ("wayland", "no-display"). */
   keys: string;
   hasClaudeKey: boolean;
+  /** « OK Coucou » can answer: the user's OpenCode is installed. */
+  hasOpencode: boolean;
   mics: { name: string; default: boolean }[];
   platform: "windows" | "linux";
   autostarted: boolean;
@@ -190,8 +194,6 @@ export interface PillState {
   noteStartedAt: number | null;
   announcement: Announcement | null;
   enabled: boolean;
-  /** « OK Coucou » is talking with you. */
-  voice: VoiceView | null;
 }
 
 export interface VoiceView {
@@ -222,6 +224,8 @@ export const FlowBridge = {
   pasteAgain: () => call<void>("flow_paste_again"),
   download: () => call<void>("flow_models_download"),
   removeModels: () => call<void>("flow_models_remove"),
+  downloadTts: () => call<void>("flow_tts_download"),
+  removeTts: () => call<void>("flow_tts_remove"),
 
   notes: () => call<NotesState>("notes_state"),
   startNote: () => callOrThrow<string>("notes_start"),

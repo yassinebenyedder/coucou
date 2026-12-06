@@ -9,6 +9,7 @@ import {
 import type { CodexPlanUsage, PlanUsage } from "./plan";
 import type { ProviderId } from "./providers";
 import type { FileDiff } from "./diff";
+import type { VoiceView } from "./flow";
 import type { Bindings } from "./shortcuts";
 import { DEFAULT_OUTFIT, type Outfit } from "../mochi/wardrobe";
 import { pillColor } from "./pill-colors";
@@ -244,6 +245,8 @@ class AppState {
   promptContext: PromptContext | null = null;
   droppedFile: { name: string; path: string } | null = null;
   noteMessage: string | null = null;
+  /** « Hey OpenCode » / « OK Coucou » listening, thinking or answering. */
+  voice: VoiceView | null = null;
   searchResult: SearchResult | null = null;
   chatHistory: ChatMessage[] = [];
   pendingApproval: ApprovalInfo | null = null;
@@ -304,7 +307,18 @@ class AppState {
   }
 
   get effectiveState(): BotStateName {
-    return this.stateOverride ?? this.focusTask?.state ?? "idle";
+    if (this.stateOverride) return this.stateOverride;
+    if (this.voice) {
+      switch (this.voice.phase) {
+        case "listening":
+          return "idle";
+        case "thinking":
+          return "thinking";
+        case "speaking":
+          return "finished";
+      }
+    }
+    return this.focusTask?.state ?? "idle";
   }
 
   /** Spotify plays on a declared pill: Mochi dances (Linux; never on Windows yet). */

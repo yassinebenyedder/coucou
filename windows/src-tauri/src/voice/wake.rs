@@ -30,8 +30,10 @@ fn is_ok(word: &str) -> bool {
 /// How Parakeet may write "coucou", in one word. Said with a Brazilian
 /// Portuguese accent it comes out as "cocku" (#813), with a Spanish accent as
 /// "coco" (the Mac's spotter takes "coco" too); the others are the close spellings
-/// of those accents. Not "cool": "okay, cool" is too common to wake on, nor
-/// "gogo": "okay, go go" is something people say.
+/// of those accents. A single "cool" stays out ("okay, cool" is too common);
+/// the repeated pair is accepted below, because the English-only v2 model
+/// often hears "Coucou" as "cool cool". Nor "gogo": "okay, go go" is something
+/// people say.
 fn is_coucou(word: &str) -> bool {
     matches!(
         word,
@@ -60,8 +62,42 @@ fn is_coucou(word: &str) -> bool {
 fn is_coucou_pair(a: &str, b: &str) -> bool {
     matches!(
         (a, b),
-        ("cou", "cou") | ("coo", "coo") | ("ku", "ku") | ("cu", "cu") | ("koo", "koo") | ("cuck", "oo") | ("co", "co")
+        ("cou", "cou")
+            | ("coo", "coo")
+            | ("ku", "ku")
+            | ("cu", "cu")
+            | ("koo", "koo")
+            | ("cuck", "oo")
+            | ("co", "co")
+            | ("cool", "cool")
     )
+}
+
+/// What follows "Hey OpenCode", "Hey open code", "OpenCode" or "Open code".
+fn after_opencode(words: &[&str], norm: &[String]) -> Option<String> {
+    let at = |i: usize| norm.get(i).map(String::as_str);
+    let rest = |n: usize| {
+        words[n..]
+            .join(" ")
+            .trim_start_matches([',', '.', '!', ' '])
+            .trim()
+            .to_string()
+    };
+    if at(0) == Some("opencode") {
+        return Some(rest(1));
+    }
+    if at(0) == Some("open") && at(1) == Some("code") {
+        return Some(rest(2));
+    }
+    if at(0) == Some("hey") {
+        if at(1) == Some("opencode") {
+            return Some(rest(2));
+        }
+        if at(1) == Some("open") && at(2) == Some("code") {
+            return Some(rest(3));
+        }
+    }
+    None
 }
 
 /// When `text` holds the wake phrase, what was said after it (maybe nothing).
@@ -100,7 +136,7 @@ pub fn after_wake(text: &str) -> Option<String> {
         }
         i += 1;
     }
-    None
+    after_opencode(&words, &norm)
 }
 
 /// Speech or silence, 30 ms at a time, against a noise floor that follows the
@@ -121,7 +157,9 @@ pub struct Vad {
 
 pub const FRAME: usize = 480; // 30 ms at 16 kHz
 const PREROLL: usize = 16_000 * 3 / 10;
-const MAX_SEGMENT: usize = 16_000 * 12;
+// A long question must not be cut in the middle. Five minutes is only a
+// guard against a stuck microphone; ordinary speech ends at the silence.
+const MAX_SEGMENT: usize = 16_000 * 300;
 
 impl Default for Vad {
     fn default() -> Self {
@@ -139,7 +177,8 @@ impl Default for Vad {
 }
 
 impl Vad {
-    #[cfg(test)]
+    /// Whether a stretch is being heard now (the caller keeps the follow-up
+    /// window open while this is true).
     pub fn in_speech(&self) -> bool {
         self.in_speech
     }
@@ -229,9 +268,9 @@ mod tests {
         assert_eq!(after_wake("Okay, cocku.").as_deref(), Some(""));
         assert_eq!(after_wake("Ok, cocku, que horas são?").as_deref(), Some("que horas são?"));
         assert_eq!(after_wake("Okay, cuco.").as_deref(), Some(""));
-        // "cool" stays out: it is what people say, not the wake phrase.
+        // A single "cool" stays out; the repeated pair is how v2 hears "Coucou".
         assert_eq!(after_wake("Okay, cool."), None);
-        assert_eq!(after_wake("Okay, cool cool."), None);
+        assert_eq!(after_wake("Okay, cool cool.").as_deref(), Some(""));
         // A Spanish speaker's « OK Coucou », as Parakeet wrote it.
         assert_eq!(after_wake("Okay, coco.").as_deref(), Some(""));
         assert_eq!(after_wake("Okay, Co Co, ¿qué hora es?").as_deref(), Some("¿qué hora es?"));
@@ -256,6 +295,17 @@ mod tests {
         // The tone, a pre-roll before it and the hangover after it.
         assert!(out[0].len() > 16_000 && out[0].len() <= 16_000 + 25 * FRAME + PREROLL + 2 * FRAME);
         assert!(!vad.in_speech());
+    }
+
+    #[test]
+    fn a_long_question_is_not_cut_at_the_old_twelve_seconds() {
+        let mut vad = Vad::default();
+        let tone: Vec<f32> = (0..16_000 * 15).map(|i| (i as f32 * 0.1).sin() * 0.3).collect();
+        assert!(vad.feed(&tone).is_empty());
+        assert!(vad.in_speech());
+        let out = vad.feed(&vec![0.0f32; 16_000]);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].len() > 16_000 * 14);
     }
 
     #[test]

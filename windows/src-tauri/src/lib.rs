@@ -715,9 +715,6 @@ fn secret_set(app: AppHandle, key: String, value: String) -> Result<(), String> 
     }
     let before = (key == "github-token").then(|| secrets::get(&key));
     secrets::set(&key, &value)?;
-    if key == claude::KEY {
-        voice::sync(&app);
-    }
     if let Some(before) = before {
         if secrets::get(&key) != before {
             integrations::github_token_changed(&app);
@@ -737,9 +734,6 @@ fn secret_set(app: AppHandle, key: String, value: String) -> Result<(), String> 
 fn secret_clear(app: AppHandle, key: String) -> Result<(), String> {
     let had = key == "github-token" && secrets::present(&key);
     secrets::clear(&key)?;
-    if key == claude::KEY {
-        voice::sync(&app);
-    }
     if had {
         integrations::github_token_changed(&app);
     }
@@ -1133,6 +1127,8 @@ pub fn run() {
             flow::flow_paste_again,
             flow::flow_models_download,
             flow::flow_models_remove,
+            flow::flow_tts_download,
+            flow::flow_tts_remove,
             flow::pill_state,
             flow::pill_hot,
             flow::pill_hover,
@@ -1225,6 +1221,7 @@ pub fn run() {
         .run(|app, event| {
             // Withdraw the phone link's announcement on the local network before the process ends.
             if let tauri::RunEvent::Exit = event {
+                voice::shutdown();
                 phone_link::stop_on_exit(app);
                 notes::shutdown(app);
                 // GOWA started by Coucou stops with it; the conversations were only in memory.

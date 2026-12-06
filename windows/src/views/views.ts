@@ -798,6 +798,31 @@ function buildNote(): ViewHost {
   };
 }
 
+// ── « Hey OpenCode » ──────────────────────────────────────────────────────────
+
+function buildVoice(): ViewHost {
+  const title = h("div", { class: "title voice-title" });
+  const heard = h("div", { class: "sub voice-heard" });
+  const answer = h("div", { class: "voice-answer" });
+  const wave = h("div", { class: "voice-wave" }, ...Array.from({ length: 7 }, () => h("i")));
+  const body = h("div", { class: "stack voice-stack" }, title, heard, wave, answer);
+  const el = h("div", { class: "view voice" }, card(null, body));
+  return {
+    el,
+    sync() {
+      const v = State.voice;
+      const phase = v?.phase ?? "listening";
+      el.dataset.phase = phase;
+      title.textContent = !v ? "" : phase === "listening" ? t("Listening…") : phase === "thinking" ? t("Thinking…") : "Coucou";
+      heard.textContent = v?.heard ?? "";
+      answer.textContent = v?.answer ?? "";
+      heard.style.display = v?.heard ? "" : "none";
+      answer.style.display = v?.answer ? "" : "none";
+      wave.style.display = v ? "" : "none";
+    },
+  };
+}
+
 // ── In-island settings ────────────────────────────────────────────────────────
 
 function buildSettings(actions: ViewActions): ViewHost {
@@ -889,6 +914,7 @@ export function buildViews(
   map.set("finished", buildFinished(actions));
   map.set("confused", buildConfused());
   map.set("note", buildNote());
+  map.set("voice", buildVoice());
   map.set("settings", buildSettings(actions));
   map.set("prompt", buildPrompt(onChatHeightChange));
   map.set("upload", buildUpload());

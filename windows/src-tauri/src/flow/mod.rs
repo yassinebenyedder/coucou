@@ -131,6 +131,7 @@ pub fn setup(app: &AppHandle) {
     if prefs.enabled {
         enable(app, &flow);
     }
+    crate::speech::cleanup_legacy_model();
     crate::voice::sync(app);
 }
 
@@ -465,6 +466,8 @@ pub struct FlowStatus {
     /// "ok", or why the key can't be watched here ("wayland", "no-display").
     keys: String,
     has_claude_key: bool,
+    /// « OK Coucou » can answer: the user's OpenCode is installed.
+    has_opencode: bool,
     mics: Vec<audio::InputDevice>,
     platform: &'static str,
     /// Coucou started with the computer.
@@ -483,6 +486,7 @@ pub fn flow_status(flow: State<Arc<Flow>>) -> FlowStatus {
             Err(why) => why.into(),
         },
         has_claude_key: cleanup::has_key(),
+        has_opencode: crate::voice::acp::available(),
         mics: audio::input_devices(),
         platform: if cfg!(windows) { "windows" } else { "linux" },
         autostarted: crate::launched_at_login(),
@@ -663,6 +667,16 @@ pub fn flow_models_download(app: AppHandle) {
 #[tauri::command]
 pub fn flow_models_remove(app: AppHandle) {
     speech::remove(&app);
+}
+
+#[tauri::command]
+pub fn flow_tts_download(app: AppHandle) {
+    speech::download_tts(app);
+}
+
+#[tauri::command]
+pub fn flow_tts_remove(app: AppHandle) {
+    speech::remove_tts(&app);
 }
 
 // ── The pill's page ───────────────────────────────────────────────────────────

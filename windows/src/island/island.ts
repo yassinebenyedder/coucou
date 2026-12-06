@@ -97,9 +97,7 @@ export class Island {
   private closedKey = "";
   /** Width of the closed island for what it shows now. */
   private closedW = 120;
-  /** Mochi's little life in the closed island: where he looks, and until when
-   *  the loop runs for what he is doing (a blink, a glance). */
-  private closedLook = { x: 0, y: 0 };
+  /** Mochi's little life in the closed island: until when the loop runs for a blink. */
   private closedAwakeUntil = 0;
   private closedLife: number | null = null;
   /** The size the window was last folded to, so a new one is only sent on a change. */
@@ -1004,17 +1002,12 @@ export class Island {
     if (this.closedLife != null) window.clearTimeout(this.closedLife);
     this.closedLife = null;
     if (State.mode !== "hidden" || closedIsland(State.settings.closedIsland) !== "mochi") {
-      this.closedLook = { x: 0, y: 0 };
       return;
     }
     this.closedLife = window.setTimeout(() => {
       this.closedLife = null;
       if (State.mode !== "hidden" || State.paused) return this.scheduleClosedLife();
-      if (Math.random() < 0.55) {
-        this.engine.blink();
-      } else {
-        this.closedLook = { x: (Math.random() * 2 - 1) * 0.8, y: (Math.random() * 2 - 1) * 0.3 };
-      }
+      this.engine.blink();
       this.closedAwakeUntil = performance.now() + 700;
       this.ensureRunning();
       this.scheduleClosedLife();
@@ -1538,18 +1531,13 @@ export class Island {
     ctx.restore();
   }
 
-  /** BotCanvasView.lookX / lookY — tanh of the distance to the bot. */
+  /** Mochi looks straight ahead: no cursor tracking, no corner stare. */
   private lookX(): number {
-    // In the closed island the cursor isn't followed: he looks around by himself.
-    if (State.mode === "hidden" && !this.globalCursor) return this.closedLook.x;
-    const rect = this.islandRect();
-    const botScreenX = rect.x + this.botCx.value;
-    return Math.tanh((State.mouse.x - botScreenX) / 260);
+    return 0;
   }
 
   private lookY(): number {
-    if (State.mode === "hidden" && !this.globalCursor) return this.closedLook.y;
-    return -Math.tanh((State.mouse.y - this.contentTop() - this.botCy.value) / 200);
+    return 0;
   }
 
   private updateCountdown(nowMs: number) {

@@ -1,198 +1,178 @@
-// « OK Coucou »'s brain: Claude with the user's key and Coucou's tools —
-// pills, music, the user's own data, opening an app, preparing an email (the
-// mail app opens with it filled in; the user sends it) and Anthropic's web
-// search. The conversation lives in memory only and is forgotten 90 s after
-// the last turn. Port of ClaudeVoiceBrain.swift.
+// « OK Coucou »'s brain, on the user's own OpenCode. The conversation lives in
+// one persistent ACP session (acp.rs); Coucou only sends what Parakeet heard
+// and reads the streamed answer. No Claude key is involved.
+//
+// The session is resumed after a crash. If OpenCode has forgotten it, the few
+// earlier turns kept here are sent as context to the replacement session, so a
+// short conversation is not lost.
 
-use std::time::{Duration, Instant};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
-use serde_json::{json, Value};
-use tauri::{AppHandle, Manager};
+use serde_json::json;
+use tauri::AppHandle;
 
-const FAST_MODEL: &str = "claude-haiku-4-5";
-const FORGET_AFTER: Duration = Duration::from_secs(90);
+use super::acp::{self, Client};
+use crate::i18n::t;
+
+const HISTORY_TURNS: usize = 4;
+const HISTORY_CHARS: usize = 2_000;
 
 pub struct Brain {
-    messages: Vec<Value>,
-    last: Instant,
-}
-
-impl Default for Brain {
-    fn default() -> Self {
-        Self { messages: Vec::new(), last: Instant::now() }
-    }
+    client: Option<Client>,
+    /// The ACP session to resume after a crash or a config reload.
+    session: Option<String>,
+    /// The last question/answer pairs, only used if OpenCode loses the session.
+    history: VecDeque<(String, String)>,
+    cwd: PathBuf,
+    stop: Arc<AtomicBool>,
+    /// The current session was created, not resumed: send the fallback history.
+    fresh: bool,
 }
 
 pub struct Reply {
     pub text: String,
-    pub acted: bool,
-}
-
-fn tools() -> Vec<Value> {
-    vec![
-        json!({
-            "name": "pills",
-            "description": "Add, remove, set as main or list the pills shown in the island at the top of the screen. At most 4 pills besides the main one: remove one first if needed.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "action": { "type": "string", "enum": ["add", "remove", "set_main", "list"] },
-                    "names": { "type": "array", "items": { "type": "string" }, "description": "Pill names as listed (e.g. Stripe, GitHub, Cursor). Empty for list." }
-                },
-                "required": ["action"]
-            }
-        }),
-        json!({
-            "name": "music",
-            "description": "Control Spotify: play or pause, next, previous, set the volume, or search a song, an artist or a playlist in Spotify.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "action": { "type": "string", "enum": ["play_pause", "next", "previous", "set_volume", "search"] },
-                    "query": { "type": "string", "description": "What to search, for search." },
-                    "volume": { "type": "integer", "description": "0-100 for set_volume." }
-                },
-                "required": ["action"]
-            }
-        }),
-        json!({
-            "name": "service_info",
-            "description": "Read the user's real data that Coucou already has, as JSON: the active pills, the agent sessions (Claude Code, Codex…) and what they are doing, Claude or Codex plan usage, Spotify now playing, and the services' latest data (Stripe, GitHub, Vercel, Resend, n8n, Notion, Cal.com).",
-            "input_schema": { "type": "object", "properties": {} }
-        }),
-        json!({
-            "name": "open_app",
-            "description": "Open an app on this computer by name (Firefox, VS Code, Notion, Spotify…).",
-            "input_schema": { "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] }
-        }),
-        json!({
-            "name": "prepare_email",
-            "description": "Open the user's mail app with an email filled in, for them to check and send (it is never sent automatically). The recipient must be an email address.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "recipient": { "type": "string", "description": "An email address." },
-                    "subject": { "type": "string" },
-                    "body": { "type": "string", "description": "The full email text, written for the user." }
-                },
-                "required": ["recipient", "subject", "body"]
-            }
-        }),
-        json!({ "type": "web_search_20250305", "name": "web_search", "max_uses": 3 }),
-    ]
-}
-
-fn system_prompt(pills: &str) -> String {
-    let t = crate::platform::local_time();
-    let os = if cfg!(windows) { "Windows" } else { "Linux" };
-    format!(
-        "You are Coucou, a voice assistant living at the top of the screen of the user's {os} computer, a bit like Jarvis: \
-quick, warm, a little playful. It is {:04}-{:02}-{:02} {:02}:{:02}.\n\
-Everything you write is read aloud: answer in the language the user spoke, in one or two short sentences, \
-no markdown, no lists, no emojis, no links.\n\
-Act with the tools instead of describing: pills, music, service_info for the user's own data, open_app, \
-prepare_email, and web_search for anything current (weather, news, scores, prices, facts you are not sure of). \
-Never invent the user's data.\n\
-Email: gather the recipient's address, the subject and what to say (write the text yourself from what the user \
-wants to say, in the language they used), asking for what is missing one short question at a time, then call \
-prepare_email. The email is never sent by you: the user checks it in their mail app and sends it.\n\
-When you need an answer from the user, end with one short question. Otherwise never end with a question.\n\
-Pills: {pills}",
-        t.year, t.month, t.day, t.hour, t.minute
-    )
 }
 
 impl Brain {
-    pub fn respond(&mut self, app: &AppHandle, transcript: &str) -> Option<Reply> {
-        if self.last.elapsed() > FORGET_AFTER {
-            self.messages.clear();
+    pub fn new(stop: Arc<AtomicBool>) -> Self {
+        Self {
+            client: None,
+            session: None,
+            history: VecDeque::new(),
+            cwd: crate::settings::local_dir().join("opencode-voice").join("cwd"),
+            stop,
+            fresh: true,
         }
-        self.last = Instant::now();
-        self.messages.push(json!({ "role": "user", "content": transcript }));
-        self.trim();
+    }
+
+    /// Sends one transcribed question to OpenCode. `on_partial` receives the
+    /// visible answer as it grows, so the pill can follow along.
+    pub fn respond(
+        &mut self,
+        app: &AppHandle,
+        transcript: &str,
+        on_partial: &mut dyn FnMut(&str),
+    ) -> Result<Reply, String> {
+        let question = transcript.trim();
+        if question.is_empty() {
+            return Err(t("Coucou heard nothing."));
+        }
         let pills = super::ask_island(app, "pills", json!({ "action": "list" })).unwrap_or_default();
-        let system = system_prompt(&pills);
-        let tools = tools();
-        let chat_model = app
-            .try_state::<crate::Shared>()
-            .map(|s| s.settings.lock().unwrap().model.clone())
-            .unwrap_or_default();
-        let mut acted = false;
-        let mut spoken = String::new();
-        for _ in 0..5 {
-            let turn = tauri::async_runtime::block_on(async {
-                match crate::claude::voice_turn(FAST_MODEL, &system, &self.messages, &tools).await {
-                    Ok(v) => Ok(v),
-                    Err(err) if !chat_model.is_empty() => {
-                        crate::log::line(format!("voice: {err}; the chat's model instead"));
-                        crate::claude::voice_turn(&chat_model, &system, &self.messages, &tools).await
+        let context = context(&pills, self.fresh, &self.history);
+        let mut retried = false;
+        loop {
+            let client = self.ensure_client()?;
+            match client.prompt(question, &context, on_partial) {
+                Ok(text) => {
+                    let text = spoken_text(&text);
+                    if text.is_empty() {
+                        return Err(t("OpenCode didn't answer."));
                     }
-                    Err(err) => Err(err),
+                    self.remember(question, &text);
+                    self.fresh = false;
+                    return Ok(Reply { text });
                 }
-            });
-            let turn = match turn {
-                Ok(t) => t,
+                Err(acp::Error::UnknownSession) if !retried => {
+                    crate::log::line("voice: OpenCode lost the session; starting a new one");
+                    retried = true;
+                    self.session = None;
+                    self.client = None;
+                    self.fresh = true;
+                    continue;
+                }
+                Err(acp::Error::Cancelled) => return Err(acp::Error::Cancelled.message()),
                 Err(err) => {
-                    crate::log::line(format!("voice: Claude turn failed: {err}"));
-                    if self.messages.last().is_some_and(|m| m["content"].is_string()) {
-                        self.messages.pop();
+                    let message = err.message();
+                    if matches!(err, acp::Error::Closed | acp::Error::Timeout) {
+                        self.client = None;
                     }
-                    return acted.then(|| Reply { text: String::new(), acted });
+                    return Err(message);
                 }
-            };
-            let content = turn["content"].as_array().cloned().unwrap_or_default();
-            self.messages.push(json!({ "role": "assistant", "content": content.clone() }));
-            let text: String = content.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join(" ");
-            if !text.trim().is_empty() {
-                spoken = text;
             }
-            let stop = turn["stop_reason"].as_str().unwrap_or("end_turn");
-            if stop == "pause_turn" {
-                continue;
+        }
+    }
+
+    /// The live client, resumed if it died, restarted if the global OpenCode
+    /// config changed. A restart resumes the same ACP session.
+    fn ensure_client(&mut self) -> Result<&mut Client, String> {
+        let mut restart = false;
+        let mut usable = false;
+        if let Some(client) = self.client.as_mut() {
+            if client.alive() {
+                match client.config_changed() {
+                    Ok(true) => {
+                        crate::log::line("voice: OpenCode configuration changed; reconnecting");
+                        restart = true;
+                    }
+                    Ok(false) => usable = true,
+                    Err(err) => return Err(err.message()),
+                }
+            } else {
+                restart = true;
             }
-            let uses: Vec<&Value> = content.iter().filter(|b| b["type"] == "tool_use").collect();
-            if stop != "tool_use" || uses.is_empty() {
+        }
+        if !usable {
+            if restart || self.client.is_some() {
+                self.client = None;
+            }
+            let mut client = Client::spawn(self.cwd.clone(), self.stop.clone()).map_err(|e| e.message())?;
+            let start = client.start(self.session.as_deref()).map_err(|e| e.message())?;
+            self.session = client.session_id();
+            self.fresh = start.new;
+            self.client = Some(client);
+        }
+        Ok(self.client.as_mut().expect("the client is there"))
+    }
+
+    fn remember(&mut self, question: &str, answer: &str) {
+        self.history.push_back((question.to_string(), answer.to_string()));
+        while self.history.len() > HISTORY_TURNS {
+            self.history.pop_front();
+        }
+        while self.history.iter().map(|(q, a)| q.len() + a.len()).sum::<usize>() > HISTORY_CHARS {
+            if self.history.len() <= 1 {
                 break;
             }
-            let mut results = Vec::new();
-            for u in uses {
-                let (result, did) = super::run_tool(app, u["name"].as_str().unwrap_or(""), &u["input"]);
-                acted |= did;
-                results.push(json!({ "type": "tool_result", "tool_use_id": u["id"], "content": result }));
-            }
-            self.messages.push(json!({ "role": "user", "content": results }));
-            spoken.clear();
-        }
-        self.repair();
-        Some(Reply { text: spoken_text(&spoken), acted })
-    }
-
-    /// Keeps the last exchanges, never cutting between a tool call and its result.
-    fn trim(&mut self) {
-        if self.messages.len() <= 24 {
-            return;
-        }
-        let mut cut = self.messages.len() - 24;
-        while cut < self.messages.len() && !(self.messages[cut]["role"] == "user" && self.messages[cut]["content"].is_string()) {
-            cut += 1;
-        }
-        self.messages.drain(..cut.min(self.messages.len() - 1));
-    }
-
-    /// The API refuses a history ending on a tool call with no result after it.
-    fn repair(&mut self) {
-        let Some(last) = self.messages.last() else { return };
-        if last["role"] != "assistant" {
-            return;
-        }
-        let calls = last["content"].as_array().is_some_and(|c| c.iter().any(|b| b["type"] == "tool_use"));
-        if calls {
-            self.messages.pop();
+            self.history.pop_front();
         }
     }
 }
 
-/// What Claude wrote, ready to be said: citations and markdown left out.
+impl Drop for Brain {
+    fn drop(&mut self) {
+        if let Some(client) = &mut self.client {
+            client.shutdown();
+        }
+    }
+}
+
+/// The date, time, pills and (only for a replacement session) the earlier
+/// turns. Sent as assistant-only context so it never enters the user's message.
+fn context(pills: &str, fresh: bool, history: &VecDeque<(String, String)>) -> String {
+    let t = crate::platform::local_time();
+    let os = if cfg!(windows) { "Windows" } else { "Linux" };
+    let mut out = format!(
+        "It is {:04}-{:02}-{:02} {:02}:{:02} on the user's {os} computer. The island currently shows: {}.",
+        t.year,
+        t.month,
+        t.day,
+        t.hour,
+        t.minute,
+        if pills.trim().is_empty() { "nothing" } else { pills.trim() }
+    );
+    if fresh && !history.is_empty() {
+        out.push_str("\nThe conversation so far (Coucou's earlier answers):");
+        for (question, answer) in history {
+            out.push_str(&format!("\nUser: {question}\nCoucou: {answer}"));
+        }
+    }
+    out
+}
+
+/// What Coucou says aloud: markdown and citations left out.
 pub fn spoken_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut skip = 0;
@@ -219,10 +199,14 @@ mod tests {
     }
 
     #[test]
-    fn every_tool_has_a_schema() {
-        for tool in tools() {
-            assert!(tool["name"].is_string());
-            assert!(tool.get("input_schema").is_some() || tool["type"] == "web_search_20250305");
-        }
+    fn older_turns_ride_only_with_a_replacement_session() {
+        let mut history = VecDeque::new();
+        history.push_back(("Remember 42.".into(), "I will.".into()));
+        let resumed = context("GitHub", false, &history);
+        assert!(resumed.contains("It is"));
+        assert!(!resumed.contains("Remember 42"));
+        let replacement = context("GitHub", true, &history);
+        assert!(replacement.contains("Remember 42."));
+        assert!(replacement.contains("Coucou: I will."));
     }
 }

@@ -3,13 +3,46 @@
 
 import { h, clear } from "../../views/dom";
 import { t } from "../../i18n/i18n";
-import { Bridge } from "../../core/bridge";
-import type { VoiceOutput } from "../../core/flow";
+import { Bridge, onEvent } from "../../core/bridge";
+import { FlowBridge, type ModelsStatus, type VoiceOutput } from "../../core/flow";
 import type { HubContext } from "../shell";
 import { button, card, divider, label, row, segmented, toggle } from "../ui";
 import { modelsControl } from "./flowsettings";
 
 const ELEVEN = "elevenlabs-api-key";
+
+function ttsControl(ctx: HubContext): HTMLElement {
+  const el = h("div", { style: "display:flex;align-items:center;gap:8px" });
+  const draw = (models: ModelsStatus) => {
+    clear(el);
+    const m = models.tts;
+    if (m.state === "missing") {
+      el.append(button(t("Download"), () => void FlowBridge.downloadTts(), "primary"));
+    } else if (m.state === "downloading") {
+      el.append(
+        h("div", { class: "hub-progress" }, h("i", { style: `width:${Math.round(m.fraction * 100)}%` })),
+        h("span", { class: "hub-note", text: `${Math.round(m.fraction * 100)} %` }),
+      );
+    } else if (m.state === "failed") {
+      el.append(
+        h("span", { class: "hub-note", text: m.error, title: m.error, style: "max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }),
+        button(t("Retry"), () => void FlowBridge.downloadTts()),
+      );
+    } else {
+      el.append(
+        h("span", { class: "hub-note", style: "color:var(--hub-green)", text: `✓ ${t("Installed")}` }),
+        button(t("Remove"), () => void FlowBridge.removeTts(), "", true),
+      );
+    }
+  };
+  draw(ctx.status.models);
+  void onEvent<ModelsStatus>("speech-models", (models) => {
+    if (!el.isConnected) return;
+    ctx.status.models = models;
+    draw(models);
+  });
+  return el;
+}
 /** Where secrets.rs keeps the keys on this OS (same words as Notch → Chat). */
 const KEY_STORE = navigator.userAgent.includes("Windows") ? "Windows Credential Manager" : "Secret Service (GNOME Keyring, KWallet)";
 
@@ -43,7 +76,7 @@ function elevenKey(): HTMLElement {
 export async function voicePage(page: HTMLElement, ctx: HubContext) {
   const status = await ctx.refresh();
   const prefs = status.prefs;
-  page.append(ctx.hero("voice", "OK Coucou", t("Say « OK Coucou », then ask anything: add a pill, play music, the weather, an email to prepare.")));
+  page.append(ctx.hero("voice", "OK Coucou", t("Say « OK Coucou », then ask anything — OpenCode answers, using the MCP servers you configured there.")));
 
   const ready = status.models.parakeet.state === "ready";
   page.append(label(t("Listening")));
@@ -53,18 +86,25 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
     divider(),
     row(t("Parakeet, on your computer"), t("Hears « OK Coucou » here, without the internet."), modelsControl(ctx, () => ctx.navigate("voice"))),
   );
-  if (prefs.voice && !status.hasClaudeKey) {
-    main.append(h("div", { class: "hub-warn", text: t("Coucou answers with Claude: add your Claude key in Notch → Chat.") }));
+  if (prefs.voice && !status.hasOpencode) {
+    main.append(h("div", { class: "hub-warn", text: t("Coucou answers with OpenCode: install it, then sign in once with `opencode auth login`.") }));
   } else if (prefs.voice && !ready) {
     main.append(h("div", { class: "hub-warn", text: t("Download the voice model so Coucou can hear you.") }));
   }
+  main.append(h("div", { class: "hub-note", text: t("You can also say « Hey OpenCode » or « OpenCode », then ask.") }));
   page.append(main);
 
   page.append(label(t("Answers")));
-  const outputs: [VoiceOutput, string][] = [["system", t("System voice")], ["elevenlabs", "ElevenLabs"], ["off", t("Text only")]];
+  const outputs: [VoiceOutput, string][] = [["system", t("Natural voice")], ["elevenlabs", "ElevenLabs"], ["off", t("Text only")]];
   const answers = card(
     row(t("Coucou answers out loud"), null, segmented(outputs, prefs.voiceOutput, (v) => void ctx.setPrefs((p) => (p.voiceOutput = v)).then(() => ctx.navigate("voice")))),
   );
+  if (prefs.voiceOutput === "system") {
+    answers.append(
+      divider(),
+      row(t("Natural voice (Lessac, offline)"), t("A clear female voice, downloaded once (about {0} MB).", { 0: status.models.ttsMb }), ttsControl(ctx)),
+    );
+  }
   if (prefs.voiceOutput === "elevenlabs") {
     answers.append(
       divider(),
@@ -77,8 +117,8 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
 
   page.append(label(t("Privacy")));
   page.append(card(
-    h("div", { class: "hub-note", text: t("Your voice never leaves this computer: Parakeet turns it into text here. Only the words after « OK Coucou » go to Anthropic with your Claude key, and to ElevenLabs if you picked it for the answers.") }),
+    h("div", { class: "hub-note", text: t("Your voice never leaves this computer: Parakeet turns it into text here. Only the words after « OK Coucou » go to OpenCode, with the account, model and MCP servers you already use there, and to ElevenLabs if you picked it for the answers.") }),
     divider(),
-    h("div", { class: "hub-note", text: t("An email is never sent by Coucou: your mail app opens with it written, and you send it.") }),
+    h("div", { class: "hub-note", text: t("OpenCode can use the MCP servers you configured there. Coucou's coding tools are not available to the voice assistant, and Coucou never claims a tool succeeded unless the tool says so.") }),
   ));
 }

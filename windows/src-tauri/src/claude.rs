@@ -5,8 +5,8 @@
 // the credential store, and file bytes never cross the IPC boundary.
 //
 // Without a key, the chat and the one-shot answers go to the user's own Claude
-// Code instead (claude_code.rs); « OK Coucou » still needs the key, its tools
-// being Coucou's own.
+// Code instead (claude_code.rs). « OK Coucou » no longer comes through here: it
+// talks to the user's OpenCode over ACP (voice/acp.rs).
 //
 // COUCOU_ANTHROPIC_BASE_URL points the chat at an Anthropic-compatible gateway
 // instead (issue #180). Only that variable is read: Claude Code's own
@@ -204,21 +204,6 @@ pub async fn complete(model: &str, system: &str, user: &str, max_tokens: u32, ti
         return Err("empty answer".into());
     }
     Ok(text)
-}
-
-/// One turn of « OK Coucou »'s conversation with tools: the API's whole answer
-/// (content blocks and stop_reason).
-pub async fn voice_turn(model: &str, system: &str, messages: &[Value], tools: &[Value]) -> Result<Value, String> {
-    let key = secrets::get(KEY).ok_or_else(|| t("API key missing. Open settings."))?;
-    let endpoint = endpoint()?;
-    let body = json!({
-        "model": model,
-        "max_tokens": 1024,
-        "system": system,
-        "messages": messages,
-        "tools": tools,
-    });
-    call_with_timeout(&endpoint, &key, &body, Duration::from_secs(45)).await
 }
 
 async fn call(endpoint: &Url, key: &str, body: &Value) -> Result<Value, String> {

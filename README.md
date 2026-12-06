@@ -331,6 +331,14 @@ rest of the differences.
 
 Check a download with `sha256sum -c SHA256SUMS --ignore-missing`. On Arch Linux, build it with the [PKGBUILD](linux/arch/PKGBUILD); on NixOS, use the [flake](#nixos).
 
+**« OK Coucou »** on Linux and Windows now answers through your own
+[OpenCode](https://opencode.ai) over ACP: install it, sign in once with
+`opencode auth login`, and Coucou uses the account, model and MCP servers you
+already configured there. Say **« Hey OpenCode »** or **« OpenCode »**, then ask.
+No Claude key is needed. Parakeet runs the
+English-only TDT 0.6B v2 model locally; the old multilingual model is removed
+after the new one downloads.
+
 The island sits on the top edge on compositors with layer-shell — COSMIC, KDE
 Plasma, Hyprland, Sway and other wlroots compositors. GNOME has no layer-shell,
 so there it runs through XWayland as a dock window at the top of the screen. See [`windows/README.md`](windows/README.md#linux).

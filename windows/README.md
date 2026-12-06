@@ -136,10 +136,12 @@ answer on one line, still, until the next prompt.
 Coucou has its own window (tray → Open, or launch Coucou again): **Flow** on the
 left (Dictation, Notetaker, Statistics, Dictionary, Snippets, Styles, Settings),
 then **Notch**, the island's settings. Everything below runs on
-[Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) through
-[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), on your CPU and offline;
-nothing is downloaded until you click **Download** (about 700 MB, once, checked
-against its SHA-256, kept in Coucou's data folder under `Models`).
+[Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2)
+through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), on your CPU and
+offline; nothing is downloaded until you click **Download** (about 691 MB, once,
+checked against its SHA-256, kept in Coucou's data folder under `Models`). The
+model is English-only; the older multilingual set is deleted once it has been
+replaced.
 
 | What you do | What happens |
 |---|---|
@@ -147,12 +149,23 @@ against its SHA-256, kept in Coucou's data folder under `Models`).
 | Tap the key twice (once with **Hands-free with one press** on, in Flow → Settings) | Hands-free: speak as long as you like, tap once to paste. `Esc` cancels |
 | Hover the pill at the bottom of the screen | Dictate, record a call, open Coucou. Put the pill on the left or right edge in Flow → Settings |
 | Click **Record a call** | Your microphone and what the computer plays, transcribed live, then written person by person with a summary and to-dos by Claude (your key). The audio is deleted once the transcript is written |
-| Say **« OK Coucou »**, then ask | Claude (your key) answers in the pill and out loud: pills, Spotify, your services' numbers, your agents, web search, open an app, an email prepared in your mail app. Turn it on in Notch → OK Coucou |
+| Say **« Hey OpenCode »** or **« OpenCode »**, then ask | Your own OpenCode answers in the top island and out loud, over ACP, with the account, model and MCP servers you already use there. It can use those MCP servers (the browser one, for example) but not Coucou's coding tools. Turn it on in Notch → OK Coucou |
+
+OpenCode runs from a Coucou-owned copy of your global `opencode.json` and
+`opencode.jsonc`, refreshed before every question, so model and MCP settings
+never go stale. The copy leaves out the `plugins` directory, so Coucou's
+coding-session plugin never sees the voice session.
+Coucou's own voice agent and permission rules live in `OPENCODE_CONFIG_CONTENT`
+and are never written into your configuration; authentication stays in
+OpenCode's own data directory and is read live.
 
 Your voice never leaves the computer. With Claude's clean-up (Flow → Styles),
-a call's summary or « OK Coucou », the text — never the audio — goes to
-Anthropic with your key; an ElevenLabs voice for the answers sends them to
-ElevenLabs with yours.
+a call's summary or « OK Coucou », the text — never the audio — goes to the
+provider you chose; an ElevenLabs voice for the answers sends them to
+ElevenLabs with yours. On Linux, **Lessac** — a natural offline voice, downloaded
+once from Settings → Voice — speaks the answers on the CPU; the `.deb` brings
+`espeak-ng-data`, which it needs. « OK Coucou » needs no Anthropic key: install
+OpenCode and sign in once with `opencode auth login`.
 
 ## Your pills
 
@@ -266,7 +279,8 @@ MCP servers or extensions where the tool can turn them off, saves no session,
 and searches the web for the chat only; a dropped file is read with no web at
 all. Through npm's `.cmd` shims the prompt goes in on stdin. Flow's clean-up
 and the notes of a call use Claude Code when no Anthropic key is saved;
-« OK Coucou » still needs the key: its tools are Coucou's own.
+« OK Coucou » instead talks to the user's own OpenCode over ACP, with the
+account, model and MCP servers already configured there.
 
 The chat also talks to **Google AI (Gemini)**, **OpenAI** and **OpenRouter**:
 add their keys in **Settings… → Chat providers**, then click the model name
@@ -597,14 +611,13 @@ on; other agents and Claude Desktop ask in their own window.
   [pyannote](https://github.com/pyannote/pyannote-audio)'s segmentation and
   3D-Speaker's voice prints, also on the CPU. Summaries are Claude's only:
   there is no Apple Intelligence here.
-- **« OK Coucou »** listens with a small energy detector and Parakeet instead of
-  the Mac's speech recognizer, so it understands Parakeet's 25 languages.
-  Emails open in your default mail app through a `mailto:` link, with no
-  contact lookup and no attachment; « play » something on Spotify opens its
-  search rather than starting a track; apps open from the Start menu's
-  shortcuts or Linux's `.desktop` entries. The system voice is the webview's;
-  where WebKitGTK has none, `spd-say` (speech-dispatcher) or `espeak-ng`
-  speaks if installed.
+- **« OK Coucou »** listens with a small energy detector and the English-only
+  Parakeet model instead of the Mac's speech recognizer. The answer comes from
+  the user's own OpenCode over ACP (one persistent session), streamed into the
+  pill and read aloud; OpenCode keeps its model, authentication and MCP
+  servers, while shell, file edits and repository tools are denied. The system
+  voice is the webview's; where WebKitGTK has none, `spd-say`
+  (speech-dispatcher) or `espeak-ng` speaks if installed.
 - No notch, so the island lives at the top centre of the screen and retracts into
   the top edge instead of hiding in a notch.
 - Permission approval works from **any** terminal; the Mac build only listens to

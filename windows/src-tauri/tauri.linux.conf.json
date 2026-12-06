@@ -17,13 +17,15 @@
       "deb": {
         "depends": [
           "libgtk-layer-shell0 (>= 0.6)",
-          "libasound2t64 | libasound2"
+          "libasound2t64 | libasound2",
+          "espeak-ng-data"
         ]
       },
       "rpm": {
         "depends": [
           "gtk-layer-shell",
-          "alsa-lib"
+          "alsa-lib",
+          "espeak-ng"
         ]
       }
     }

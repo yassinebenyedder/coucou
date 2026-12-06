@@ -1,6 +1,6 @@
-// Speech to text on this computer: NVIDIA's Parakeet (25 languages) through
-// sherpa-onnx, and the small models that tell the voices of a call apart. The
-// Mac runs the same Parakeet through FluidAudio (ParakeetEngine.swift).
+// Speech to text on this computer: NVIDIA's Parakeet TDT 0.6B v2 (English
+// only) through sherpa-onnx, and the small models that tell the voices of a
+// call apart. The Mac has its own Parakeet engine (ParakeetEngine.swift).
 //
 // Nothing is downloaded until the user clicks Download in Coucou → Settings.
 // The files come from Hugging Face at a pinned revision, are checked against
@@ -16,8 +16,9 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use sherpa_onnx::{
-    OfflineRecognizer, OfflineRecognizerConfig, OfflineSpeakerDiarization, OfflineSpeakerDiarizationConfig,
-    OfflineTransducerModelConfig,
+    GenerationConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineSpeakerDiarization,
+    OfflineSpeakerDiarizationConfig, OfflineTransducerModelConfig, OfflineTts, OfflineTtsConfig,
+    OfflineTtsVitsModelConfig,
 };
 use tauri::{AppHandle, Emitter};
 
@@ -58,36 +59,42 @@ impl ModelSet {
     }
 }
 
-/// Parakeet TDT 0.6B v3, int8: the dictation and the calls' words (about 670 MB).
+/// Parakeet TDT 0.6B v2, int8: the English-only dictation and calls' words
+/// (about 661 MB). The previous multilingual v3 set is only kept until this
+/// one is fully downloaded, then deleted.
 pub static PARAKEET: ModelSet = ModelSet {
-    id: "parakeet-tdt-0.6b-v3-int8",
+    id: "parakeet-tdt-0.6b-v2-int8",
     files: &[
         ModelFile {
             name: "encoder.int8.onnx",
-            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/2bda32ec70b097a55adaa07d9a7173915b43cc78/encoder.int8.onnx",
-            size: 652_184_281,
-            sha256: "acfc2b4456377e15d04f0243af540b7fe7c992f8d898d751cf134c3a55fd2247",
+            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/84b478d541cdbf0c296a7ab5f1e20a6f8f998114/encoder.int8.onnx",
+            size: 652_282_309,
+            sha256: "92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b",
         },
         ModelFile {
             name: "decoder.int8.onnx",
-            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/2bda32ec70b097a55adaa07d9a7173915b43cc78/decoder.int8.onnx",
-            size: 11_845_275,
-            sha256: "179e50c43d1a9de79c8a24149a2f9bac6eb5981823f2a2ed88d655b24248db4e",
+            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/84b478d541cdbf0c296a7ab5f1e20a6f8f998114/decoder.int8.onnx",
+            size: 7_257_753,
+            sha256: "4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41",
         },
         ModelFile {
             name: "joiner.int8.onnx",
-            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/2bda32ec70b097a55adaa07d9a7173915b43cc78/joiner.int8.onnx",
-            size: 6_355_277,
-            sha256: "3164c13fc2821009440d20fcb5fdc78bff28b4db2f8d0f0b329101719c0948b3",
+            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/84b478d541cdbf0c296a7ab5f1e20a6f8f998114/joiner.int8.onnx",
+            size: 1_739_080,
+            sha256: "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428",
         },
         ModelFile {
             name: "tokens.txt",
-            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/2bda32ec70b097a55adaa07d9a7173915b43cc78/tokens.txt",
-            size: 93_939,
-            sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/84b478d541cdbf0c296a7ab5f1e20a6f8f998114/tokens.txt",
+            size: 9_384,
+            sha256: "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d",
         },
     ],
 };
+
+/// The multilingual model older Coucou builds downloaded. Never loaded; only
+/// deleted once v2 is ready, or on the first launch that finds v2 present.
+const LEGACY_PARAKEET_ID: &str = "parakeet-tdt-0.6b-v3-int8";
 
 /// pyannote's segmentation and a speaker embedding model: who speaks when, in a
 /// call (about 30 MB).
@@ -109,6 +116,50 @@ pub static DIARIZER: ModelSet = ModelSet {
     ],
 };
 
+/// The natural voice of « Hey OpenCode »: Piper's Lessac (LJSpeech, public
+/// domain) through the same sherpa-onnx runtime as Parakeet. It uses the
+/// system's espeak-ng-data for phonemes, so only the model and tokens are
+/// downloaded (about 63 MB).
+pub static TTS: ModelSet = ModelSet {
+    id: "vits-piper-en_US-lessac-medium",
+    files: &[
+        ModelFile {
+            name: "en_US-lessac-medium.onnx",
+            url: "https://huggingface.co/csukuangfj/vits-piper-en_US-lessac-medium/resolve/83f7470750b36549037551ef7007fa3b4b8697e0/en_US-lessac-medium.onnx",
+            size: 63_201_425,
+            sha256: "ea793a648ce0370665f99fbf891eae3b3a973565c72b08534bb5b2c04e8f2332",
+        },
+        ModelFile {
+            name: "tokens.txt",
+            url: "https://huggingface.co/csukuangfj/vits-piper-en_US-lessac-medium/resolve/83f7470750b36549037551ef7007fa3b4b8697e0/tokens.txt",
+            size: 921,
+            sha256: "87c8ef66eae5473ed0cc0366b3964c736ca6c5f676c979522ea31234e47430b9",
+        },
+    ],
+};
+
+/// espeak-ng's data directory, in the places distributions put it. Piper needs
+/// it for phonemes; without it the natural voice falls back to the system one.
+pub fn espeak_data_dir() -> Option<PathBuf> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let mut candidates = vec![
+            PathBuf::from("/usr/share/espeak-ng-data"),
+            PathBuf::from("/usr/lib/espeak-ng-data"),
+            PathBuf::from("/usr/lib64/espeak-ng-data"),
+        ];
+        for root in ["/usr/lib", "/usr/lib64"] {
+            if let Ok(entries) = std::fs::read_dir(root) {
+                for entry in entries.flatten() {
+                    candidates.push(entry.path().join("espeak-ng-data"));
+                }
+            }
+        }
+        candidates.into_iter().find(|path| path.is_dir())
+    })
+    .clone()
+}
+
 pub fn models_dir() -> PathBuf {
     crate::settings::local_dir().join("Models")
 }
@@ -129,8 +180,11 @@ pub enum ModelState {
 #[serde(rename_all = "camelCase")]
 pub struct ModelsStatus {
     pub parakeet: ModelState,
-    /// Size of the whole download in MB, both sets.
+    pub tts: ModelState,
+    /// Size of the Parakeet + diarizer download in MB.
     pub download_mb: u64,
+    /// Size of the natural voice download in MB.
+    pub tts_mb: u64,
 }
 
 struct Downloads {
@@ -140,6 +194,11 @@ struct Downloads {
 }
 
 fn downloads() -> &'static Mutex<Downloads> {
+    static D: OnceLock<Mutex<Downloads>> = OnceLock::new();
+    D.get_or_init(|| Mutex::new(Downloads { running: false, fraction: 0.0, error: None }))
+}
+
+fn tts_downloads() -> &'static Mutex<Downloads> {
     static D: OnceLock<Mutex<Downloads>> = OnceLock::new();
     D.get_or_init(|| Mutex::new(Downloads { running: false, fraction: 0.0, error: None }))
 }
@@ -156,7 +215,22 @@ pub fn status() -> ModelsStatus {
     } else {
         ModelState::Missing
     };
-    ModelsStatus { parakeet, download_mb: (PARAKEET.total_size() + DIARIZER.total_size()) / 1_000_000 }
+    let t = tts_downloads().lock().unwrap();
+    let tts = if t.running {
+        ModelState::Downloading { fraction: t.fraction }
+    } else if TTS.is_present() && espeak_data_dir().is_some() {
+        ModelState::Ready
+    } else if let Some(error) = &t.error {
+        ModelState::Failed { error: error.clone() }
+    } else {
+        ModelState::Missing
+    };
+    ModelsStatus {
+        parakeet,
+        tts,
+        download_mb: (PARAKEET.total_size() + DIARIZER.total_size()) / 1_000_000,
+        tts_mb: TTS.total_size() / 1_000_000,
+    }
 }
 
 pub fn is_ready() -> bool {
@@ -192,12 +266,65 @@ pub fn download(app: AppHandle) {
         match result {
             Ok(()) => {
                 crate::log::line("speech models downloaded");
+                remove_legacy_if_replaced();
                 preload();
             }
             Err(err) => crate::log::line(format!("speech models download failed: {err}")),
         }
         emit_status(&app);
     });
+}
+
+/// Downloads the natural voice (TTS) alone, with progress in `speech-models`.
+pub fn download_tts(app: AppHandle) {
+    {
+        let mut d = tts_downloads().lock().unwrap();
+        if d.running {
+            return;
+        }
+        d.running = true;
+        d.fraction = 0.0;
+        d.error = None;
+    }
+    emit_status(&app);
+    tauri::async_runtime::spawn(async move {
+        let result = download_tts_all(&app).await;
+        {
+            let mut d = tts_downloads().lock().unwrap();
+            d.running = false;
+            if let Err(err) = &result {
+                d.error = Some(err.clone());
+            }
+        }
+        match result {
+            Ok(()) => {
+                crate::log::line("natural voice downloaded");
+                preload_tts();
+            }
+            Err(err) => crate::log::line(format!("natural voice download failed: {err}")),
+        }
+        emit_status(&app);
+    });
+}
+
+/// Deletes the old multilingual model once the English-only v2 set is ready.
+/// Called at launch and after a successful download, never while v2 is missing:
+/// an offline user keeps what still works until the replacement has arrived.
+pub fn cleanup_legacy_model() {
+    remove_legacy_if_replaced();
+}
+
+fn remove_legacy_if_replaced() {
+    if !PARAKEET.is_present() {
+        return;
+    }
+    let legacy = models_dir().join(LEGACY_PARAKEET_ID);
+    if legacy.is_dir() {
+        match std::fs::remove_dir_all(&legacy) {
+            Ok(()) => crate::log::line("speech: removed the multilingual Parakeet model"),
+            Err(err) => crate::log::line(format!("speech: could not remove the multilingual Parakeet model: {err}")),
+        }
+    }
 }
 
 async fn download_all(app: &AppHandle) -> Result<(), String> {
@@ -255,12 +382,74 @@ async fn download_all(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+async fn download_tts_all(app: &AppHandle) -> Result<(), String> {
+    let total = TTS.total_size();
+    let mut done: u64 = 0;
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(60))
+        .user_agent(concat!("Coucou/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut last_emit = Instant::now();
+    let dir = TTS.dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    for file in TTS.files {
+        let path = dir.join(file.name);
+        if std::fs::metadata(&path).map(|m| m.len() == file.size).unwrap_or(false) {
+            done += file.size;
+            continue;
+        }
+        let part = dir.join(format!("{}.part", file.name));
+        let mut response = client.get(file.url).send().await.map_err(|e| e.to_string())?;
+        if !response.status().is_success() {
+            return Err(format!("{} — HTTP {}", file.name, response.status().as_u16()));
+        }
+        let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+        let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+        let mut got: u64 = 0;
+        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+            out.write_all(&chunk).map_err(|e| e.to_string())?;
+            hash.update(&chunk);
+            got += chunk.len() as u64;
+            if got > file.size {
+                break;
+            }
+            if last_emit.elapsed() > Duration::from_millis(250) {
+                last_emit = Instant::now();
+                tts_downloads().lock().unwrap().fraction = (done + got) as f64 / total as f64;
+                emit_status(app);
+            }
+        }
+        out.flush().map_err(|e| e.to_string())?;
+        drop(out);
+        let digest = hash.finish();
+        let hex: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        if got != file.size || hex != file.sha256 {
+            let _ = std::fs::remove_file(&part);
+            return Err(format!("{}: the file that came in is not the expected one", file.name));
+        }
+        std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
+        done += file.size;
+    }
+    Ok(())
+}
+
 /// Deletes the models (Settings → Remove the models).
 pub fn remove(app: &AppHandle) {
     unload();
     let _ = std::fs::remove_dir_all(PARAKEET.dir());
+    let _ = std::fs::remove_dir_all(models_dir().join(LEGACY_PARAKEET_ID));
     let _ = std::fs::remove_dir_all(DIARIZER.dir());
     downloads().lock().unwrap().error = None;
+    emit_status(app);
+}
+
+/// Deletes only the natural voice model.
+pub fn remove_tts(app: &AppHandle) {
+    unload_tts();
+    let _ = std::fs::remove_dir_all(TTS.dir());
+    tts_downloads().lock().unwrap().error = None;
     emit_status(app);
 }
 
@@ -327,6 +516,97 @@ pub fn unload() {
     *recognizer_slot().lock().unwrap() = None;
 }
 
+// ── Natural voice (Lessac / Piper) ───────────────────────────────────────────
+
+fn tts_slot() -> &'static Mutex<Option<Arc<OfflineTts>>> {
+    static T: OnceLock<Mutex<Option<Arc<OfflineTts>>>> = OnceLock::new();
+    T.get_or_init(|| Mutex::new(None))
+}
+
+fn tts_ready() -> bool {
+    TTS.is_present() && espeak_data_dir().is_some()
+}
+
+/// The loaded Piper voice, loading it on first use.
+pub fn tts() -> Option<Arc<OfflineTts>> {
+    if let Some(tts) = tts_slot().lock().unwrap().clone() {
+        return Some(tts);
+    }
+    if !tts_ready() {
+        return None;
+    }
+    let _guard = load_lock().lock().unwrap();
+    if let Some(tts) = tts_slot().lock().unwrap().clone() {
+        return Some(tts);
+    }
+    let data = espeak_data_dir()?;
+    let mut config = OfflineTtsConfig::default();
+    config.model.vits = OfflineTtsVitsModelConfig {
+        model: Some(TTS.path("en_US-lessac-medium.onnx")),
+        tokens: Some(TTS.path("tokens.txt")),
+        data_dir: Some(data.to_string_lossy().to_string()),
+        length_scale: 1.0,
+        noise_scale: 0.667,
+        noise_scale_w: 0.8,
+        ..Default::default()
+    };
+    config.model.num_threads = threads();
+    let started = Instant::now();
+    let tts = OfflineTts::create(&config).map(Arc::new);
+    match &tts {
+        Some(_) => crate::log::line(format!("natural voice loaded in {:?}", started.elapsed())),
+        None => crate::log::line("natural voice could not be loaded"),
+    }
+    *tts_slot().lock().unwrap() = tts.clone();
+    tts
+}
+
+pub fn preload_tts() {
+    if !tts_ready() || tts_slot().lock().unwrap().is_some() {
+        return;
+    }
+    std::thread::spawn(|| {
+        let _ = tts();
+    });
+}
+
+fn unload_tts() {
+    *tts_slot().lock().unwrap() = None;
+}
+
+/// A WAV (16-bit PCM mono) of `text`, or None when the voice isn't ready.
+pub fn tts_say(text: &str) -> Option<Vec<u8>> {
+    let tts = tts()?;
+    let audio = tts.generate_with_config(
+        text,
+        &GenerationConfig { sid: 0, speed: 1.0, ..Default::default() },
+        None::<fn(&[f32], f32) -> bool>,
+    )?;
+    Some(wav16(audio.samples(), audio.sample_rate() as u32))
+}
+
+fn wav16(samples: &[f32], rate: u32) -> Vec<u8> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + data_len as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for &sample in samples {
+        let value = (sample.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    out
+}
+
 /// What was said, and each word with its place in the audio.
 #[derive(Debug, Clone, Default)]
 pub struct Transcript {
@@ -341,11 +621,9 @@ const MAX_CHUNK_SECONDS: f64 = 28.0;
 /// Silence given to the model before and after each stretch, in samples.
 ///
 /// A dictation starts the moment the key goes down: the microphone opens with
-/// a little click and the first word is already under way. Parakeet, which
-/// guesses the language by itself, then often starts in English and keeps
-/// going ("Okay, that marche plutôt bien. Moi, le truc is that…"). Half a
-/// second of silence first, as a call always has, and it hears the language
-/// that is spoken (tests: `a_sudden_start_keeps_its_language`).
+/// a little click and the first word is already under way. Half a second of
+/// silence first, as a call always has, keeps the first phoneme from being
+/// clipped and gives the English-only model a clean start.
 const LEAD_SILENCE: usize = SAMPLE_RATE as usize / 2;
 const TAIL_SILENCE: usize = SAMPLE_RATE as usize * 3 / 10;
 
@@ -473,7 +751,7 @@ mod tests {
 
     #[test]
     fn the_downloads_add_up() {
-        assert_eq!(PARAKEET.total_size(), 652_184_281 + 11_845_275 + 6_355_277 + 93_939);
+        assert_eq!(PARAKEET.total_size(), 652_282_309 + 7_257_753 + 1_739_080 + 9_384);
         assert!(DIARIZER.total_size() < 40_000_000);
         for set in [&PARAKEET, &DIARIZER] {
             for f in set.files {
@@ -497,21 +775,26 @@ mod with_models {
         assert!(audio[super::LEAD_SILENCE + 1000..].iter().all(|&s| s == 0.0));
     }
 
-    /// A dictation that starts with the microphone's click and the first word
-    /// already under way (a French one, from `COUCOU_SUDDEN_WAV`, 16 kHz):
-    /// Parakeet used to write half of it in English.
-    /// `cargo test -p coucou --lib a_sudden_start -- --ignored --nocapture`
+    /// With an English recording (16 kHz or any rate): `COUCOU_TEST_WAV=…`.
+    /// With Lessac downloaded: the natural voice synthesizes real audio.
     #[test]
     #[ignore]
-    fn a_sudden_start_keeps_its_language() {
-        let path = std::env::var("COUCOU_SUDDEN_WAV").expect("COUCOU_SUDDEN_WAV");
-        let samples = super::audio::read_wav(std::path::Path::new(&path)).unwrap();
-        let t = super::transcribe(&samples).expect("models");
-        println!("{}", t.text);
-        let english = ["that", "is", "for", "it", "when", "the"];
-        let words: Vec<String> = t.text.split(|c: char| !c.is_alphabetic()).map(str::to_lowercase).collect();
-        assert!(!words.iter().any(|w| english.contains(&w.as_str())), "{}", t.text);
-        assert!(t.words.first().is_some_and(|w| w.start >= 0.0));
+    fn the_natural_voice_speaks() {
+        let wav = super::tts_say("Paris is the capital of France.").expect("natural voice");
+        assert!(wav.len() > 20_000, "only {} bytes", wav.len());
+        let _ = std::fs::write("/tmp/opencode/lessac-test.wav", &wav);
+    }
+
+    /// With v2 downloaded: deletes the old multilingual set, and never loads it.
+    #[test]
+    #[ignore]
+    fn the_english_model_replaces_the_multilingual_one() {
+        assert!(super::PARAKEET.is_present(), "download the English model first");
+        let legacy = super::models_dir().join(super::LEGACY_PARAKEET_ID);
+        super::cleanup_legacy_model();
+        assert!(!legacy.exists(), "the multilingual model is still there");
+        assert_eq!(super::PARAKEET.id, "parakeet-tdt-0.6b-v2-int8");
+        assert!(super::recognizer().is_some(), "the English model does not load");
     }
 
     #[test]

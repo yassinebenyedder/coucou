@@ -170,7 +170,7 @@ async function main() {
   registerPhoneLink(island);
   registerIntegrationHandlers(island);
   registerShortcutHandlers(island, () => setPaused(false));
-  registerVoiceHandlers();
+  registerVoiceHandlers(island);
   registerSpotifyHandlers(island);
   registerWhatsAppHandlers(island);
   registerYandexMusicHandlers(island);
