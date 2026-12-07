@@ -22,6 +22,10 @@ pub const LABEL: &str = "pill";
 /// Window size (logical) along the bottom, and on the sides.
 const BOTTOM: (f64, f64) = (520.0, 170.0);
 const SIDE: (f64, f64) = (480.0, 320.0);
+/// The bottom pill was removed. Its state stays (dictating/processing keeps
+/// the voice assistant from listening over a dictation), but no window is
+/// created; the top island is the only Coucou surface.
+const PILL_WINDOW: bool = false;
 /// Off-screen spot on Windows while hidden: the webview keeps running, ready.
 const PARKED: (i32, i32) = (-32000, -32000);
 
@@ -91,8 +95,10 @@ fn page_url(app: &AppHandle) -> WebviewUrl {
 /// Creates the pill's window, hidden. Before the island, for WebView2's sake
 /// (see create_settings_window in lib.rs).
 pub fn setup(app: &AppHandle) {
-    let mut mode = platform::desktop_mode();
-    if mode == DesktopMode::Off {
+    let mut mode = if PILL_WINDOW { platform::desktop_mode() } else { DesktopMode::Off };
+    if !PILL_WINDOW {
+        // Headless: the dictation state still exists for the voice loop.
+    } else if mode == DesktopMode::Off {
         crate::log::line("flow pill: no way to place it on this desktop");
     } else {
         let park = cfg!(windows);
@@ -147,7 +153,9 @@ pub fn setup(app: &AppHandle) {
         announce_seq: std::sync::atomic::AtomicU64::new(1),
     });
     app.manage(pill.clone());
-    show(app, &pill, false);
+    if mode != DesktopMode::Off {
+        show(app, &pill, false);
+    }
     if mode == DesktopMode::Poll {
         spawn_poll(app.clone(), pill);
     }

@@ -3834,6 +3834,8 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .voice-stack {
   padding: 18px 24px 16px 132px;
   gap: 7px;
+  justify-content: flex-start;
+  min-height: 0;
 }
 
 .voice-title {
@@ -3854,8 +3856,27 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   font-size: 15px;
   line-height: 1.45;
   white-space: pre-wrap;
-  max-height: 108px;
-  overflow: hidden;
+  overflow-wrap: anywhere;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-right: 8px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #596273 transparent;
+  overscroll-behavior: contain;
+}
+
+.voice-answer::-webkit-scrollbar {
+  width: 7px;
+}
+
+.voice-answer::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.voice-answer::-webkit-scrollbar-thumb {
+  background: #596273;
+  border-radius: 999px;
 }
 
 .voice-wave {

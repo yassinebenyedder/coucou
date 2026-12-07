@@ -102,7 +102,7 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
   if (prefs.voiceOutput === "system") {
     answers.append(
       divider(),
-      row(t("Natural voice (Lessac, offline)"), t("A clear female voice, downloaded once (about {0} MB).", { 0: status.models.ttsMb }), ttsControl(ctx)),
+      row(t("Natural voice (KittenTTS Mini, offline)"), t("A clear female voice, downloaded once (about {0} MB).", { 0: status.models.ttsMb }), ttsControl(ctx)),
     );
   }
   if (prefs.voiceOutput === "elevenlabs") {

@@ -1,15 +1,15 @@
-// Flow → Settings: the key, where the pill is, the microphone, the voice
+// Flow → Settings: the key, the microphone, the voice
 // model, the Notetaker's summaries, the window and the history. Port of
 // FlowHubSettings.swift.
 
 import { h, clear } from "../../views/dom";
 import { t } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
-import { FlowBridge, flowKeyId, type Edge, type FlowKey, type ModelsStatus } from "../../core/flow";
+import { FlowBridge, flowKeyId, type FlowKey, type ModelsStatus } from "../../core/flow";
 import { comboFromKeys } from "../keys";
 import type { HubContext } from "../shell";
 import { pageSave } from "../save";
-import { anchor, button, card, divider, keyKeycap, keycap, keyLabel, label, number, row, segmented, select, toggle } from "../ui";
+import { anchor, button, card, divider, keyKeycap, keycap, keyLabel, label, number, row, select, toggle } from "../ui";
 
 /** Download / progress / installed, for the voice model. Redraws itself. */
 export function modelsControl(ctx: HubContext, onReady?: () => void): HTMLElement {
@@ -81,7 +81,6 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         p.keyCombo = combo;
       }).then(() => ctx.navigate("flowsettings"))))]
     : [];
-  const edges: [Edge, string][] = [["bottom", t("Bottom")], ["bottom-left", t("Bottom-left")], ["bottom-right", t("Bottom-right")], ["left", t("Left")], ["right", t("Right")]];
   page.append(label(t("Keys")));
   const keysCard = card(
     row(t("Hold a key to dictate anywhere"), null, toggle(prefs.enabled, (on) => void ctx.setPrefs((p) => (p.enabled = on)))),
@@ -91,14 +90,6 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       : row(t("Hold to dictate"), prefs.key === "right_alt" ? t("On a keyboard with AltGr, the right Alt types characters: pick another key.") : null,
         select(keys, prefs.key, (key) => void ctx.setPrefs((p) => (p.key = key)).then(() => ctx.navigate("flowsettings")))),
     ...recordRow,
-    divider(),
-    row(t("Where the pill is"), null, segmented(edges, prefs.edge, (edge) => void ctx.setPrefs((p) => (p.edge = edge)))),
-    divider(),
-    row(
-      t("Hide the pill until I dictate"),
-      t("It shows only while you dictate, record a call or get a message. The dictation key still works."),
-      toggle(prefs.hidePill, (on) => void ctx.setPrefs((p) => (p.hidePill = on))),
-    ),
     divider(),
     row(t("Hands-free"),
       prefs.oneTapHandsFree ? t("Tap once, speak as long as you like, tap again to paste.") : t("Tap twice, speak as long as you like, tap once to paste."),
@@ -115,8 +106,6 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       class: "hub-warn",
       text: t("On Wayland, the desktop holds the dictation key for Coucou: Ctrl+Alt+V, or the keys you picked when it asked. The first paste asks once to let Coucou type for you."),
     }));
-  } else if (status.keys !== "ok") {
-    keysCard.append(h("div", { class: "hub-warn", text: t("Coucou can't watch the keyboard here: use the pill's microphone to dictate.") }));
   }
   page.append(anchor("flow.keys", keysCard));
 

@@ -18,7 +18,7 @@ use serde::Serialize;
 use sherpa_onnx::{
     GenerationConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineSpeakerDiarization,
     OfflineSpeakerDiarizationConfig, OfflineTransducerModelConfig, OfflineTts, OfflineTtsConfig,
-    OfflineTtsVitsModelConfig,
+    OfflineTtsKittenModelConfig,
 };
 use tauri::{AppHandle, Emitter};
 
@@ -116,30 +116,42 @@ pub static DIARIZER: ModelSet = ModelSet {
     ],
 };
 
-/// The natural voice of « Hey OpenCode »: Piper's Lessac (LJSpeech, public
-/// domain) through the same sherpa-onnx runtime as Parakeet. It uses the
-/// system's espeak-ng-data for phonemes, so only the model and tokens are
-/// downloaded (about 63 MB).
+/// The natural voice of « Hey OpenCode »: KittenTTS Mini 0.8 (80M
+/// parameters), through the same sherpa-onnx / ONNX Runtime CPU as Parakeet.
+/// It uses the system's espeak-ng-data for phonemes, so only the model,
+/// voices and tokens are downloaded (about 81 MB). Bella (sid 1) is the warm
+/// female voice that replaces Lessac.
 pub static TTS: ModelSet = ModelSet {
-    id: "vits-piper-en_US-lessac-medium",
+    id: "kitten-tts-mini-0.8",
     files: &[
         ModelFile {
-            name: "en_US-lessac-medium.onnx",
-            url: "https://huggingface.co/csukuangfj/vits-piper-en_US-lessac-medium/resolve/83f7470750b36549037551ef7007fa3b4b8697e0/en_US-lessac-medium.onnx",
-            size: 63_201_425,
-            sha256: "ea793a648ce0370665f99fbf891eae3b3a973565c72b08534bb5b2c04e8f2332",
+            name: "model.onnx",
+            url: "https://huggingface.co/csukuangfj2/kitten-mini-en-v0_8/resolve/5e67e1579d5119f606e95632a4852b6af936e765/model.onnx",
+            size: 78_268_913,
+            sha256: "d2ba2913a135bf255840c053f6c77d23f735337992f3258cc238caf404e1949c",
+        },
+        ModelFile {
+            name: "voices.bin",
+            url: "https://huggingface.co/csukuangfj2/kitten-mini-en-v0_8/resolve/5e67e1579d5119f606e95632a4852b6af936e765/voices.bin",
+            size: 3_276_800,
+            sha256: "0e4965b46333db53ce09c73842623bf7055ea62c67f78803cb7ea9c16da6ac2b",
         },
         ModelFile {
             name: "tokens.txt",
-            url: "https://huggingface.co/csukuangfj/vits-piper-en_US-lessac-medium/resolve/83f7470750b36549037551ef7007fa3b4b8697e0/tokens.txt",
-            size: 921,
-            sha256: "87c8ef66eae5473ed0cc0366b3964c736ca6c5f676c979522ea31234e47430b9",
+            url: "https://huggingface.co/csukuangfj2/kitten-mini-en-v0_8/resolve/5e67e1579d5119f606e95632a4852b6af936e765/tokens.txt",
+            size: 1_064,
+            sha256: "934a4188addc7665dd3410256bb622169242357fbb99d840d9351209b486dabb",
         },
     ],
 };
 
-/// espeak-ng's data directory, in the places distributions put it. Piper needs
-/// it for phonemes; without it the natural voice falls back to the system one.
+/// The Lessac model older Coucou builds downloaded. Its voice is no longer
+/// used; remove it once Kitten is ready.
+const LEGACY_TTS_ID: &str = "vits-piper-en_US-lessac-medium";
+
+/// espeak-ng's data directory, in the places distributions put it. Kitten
+/// needs it for phonemes; without it the natural voice falls back to the system
+/// one.
 pub fn espeak_data_dir() -> Option<PathBuf> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
@@ -299,6 +311,7 @@ pub fn download_tts(app: AppHandle) {
         match result {
             Ok(()) => {
                 crate::log::line("natural voice downloaded");
+                remove_legacy_tts_if_replaced();
                 preload_tts();
             }
             Err(err) => crate::log::line(format!("natural voice download failed: {err}")),
@@ -312,6 +325,20 @@ pub fn download_tts(app: AppHandle) {
 /// an offline user keeps what still works until the replacement has arrived.
 pub fn cleanup_legacy_model() {
     remove_legacy_if_replaced();
+    remove_legacy_tts_if_replaced();
+}
+
+fn remove_legacy_tts_if_replaced() {
+    if !TTS.is_present() {
+        return;
+    }
+    let legacy = models_dir().join(LEGACY_TTS_ID);
+    if legacy.is_dir() {
+        match std::fs::remove_dir_all(&legacy) {
+            Ok(()) => crate::log::line("speech: removed the old Lessac voice"),
+            Err(err) => crate::log::line(format!("speech: could not remove the old Lessac voice: {err}")),
+        }
+    }
 }
 
 fn remove_legacy_if_replaced() {
@@ -449,6 +476,7 @@ pub fn remove(app: &AppHandle) {
 pub fn remove_tts(app: &AppHandle) {
     unload_tts();
     let _ = std::fs::remove_dir_all(TTS.dir());
+    let _ = std::fs::remove_dir_all(models_dir().join(LEGACY_TTS_ID));
     tts_downloads().lock().unwrap().error = None;
     emit_status(app);
 }
@@ -516,7 +544,7 @@ pub fn unload() {
     *recognizer_slot().lock().unwrap() = None;
 }
 
-// ── Natural voice (Lessac / Piper) ───────────────────────────────────────────
+// ── Natural voice (KittenTTS Mini) ───────────────────────────────────────────
 
 fn tts_slot() -> &'static Mutex<Option<Arc<OfflineTts>>> {
     static T: OnceLock<Mutex<Option<Arc<OfflineTts>>>> = OnceLock::new();
@@ -527,7 +555,7 @@ fn tts_ready() -> bool {
     TTS.is_present() && espeak_data_dir().is_some()
 }
 
-/// The loaded Piper voice, loading it on first use.
+/// The loaded Kitten voice, loading it on first use.
 pub fn tts() -> Option<Arc<OfflineTts>> {
     if let Some(tts) = tts_slot().lock().unwrap().clone() {
         return Some(tts);
@@ -541,16 +569,16 @@ pub fn tts() -> Option<Arc<OfflineTts>> {
     }
     let data = espeak_data_dir()?;
     let mut config = OfflineTtsConfig::default();
-    config.model.vits = OfflineTtsVitsModelConfig {
-        model: Some(TTS.path("en_US-lessac-medium.onnx")),
+    config.model.kitten = OfflineTtsKittenModelConfig {
+        model: Some(TTS.path("model.onnx")),
+        voices: Some(TTS.path("voices.bin")),
         tokens: Some(TTS.path("tokens.txt")),
         data_dir: Some(data.to_string_lossy().to_string()),
         length_scale: 1.0,
-        noise_scale: 0.667,
-        noise_scale_w: 0.8,
         ..Default::default()
     };
     config.model.num_threads = threads();
+    config.model.provider = Some("cpu".into());
     let started = Instant::now();
     let tts = OfflineTts::create(&config).map(Arc::new);
     match &tts {
@@ -579,7 +607,8 @@ pub fn tts_say(text: &str) -> Option<Vec<u8>> {
     let tts = tts()?;
     let audio = tts.generate_with_config(
         text,
-        &GenerationConfig { sid: 0, speed: 1.0, ..Default::default() },
+        // Bella (expr-voice-2-f), the warm female voice.
+        &GenerationConfig { sid: 1, speed: 1.0, ..Default::default() },
         None::<fn(&[f32], f32) -> bool>,
     )?;
     Some(wav16(audio.samples(), audio.sample_rate() as u32))
@@ -753,7 +782,8 @@ mod tests {
     fn the_downloads_add_up() {
         assert_eq!(PARAKEET.total_size(), 652_282_309 + 7_257_753 + 1_739_080 + 9_384);
         assert!(DIARIZER.total_size() < 40_000_000);
-        for set in [&PARAKEET, &DIARIZER] {
+        assert_eq!(TTS.total_size(), 78_268_913 + 3_276_800 + 1_064);
+        for set in [&PARAKEET, &DIARIZER, &TTS] {
             for f in set.files {
                 assert_eq!(f.sha256.len(), 64, "{}", f.name);
                 assert!(f.url.starts_with("https://huggingface.co/"), "{}", f.name);
@@ -765,6 +795,8 @@ mod tests {
 /// With the models downloaded: `COUCOU_TEST_WAV=… cargo test -- --ignored speech`.
 #[cfg(test)]
 mod with_models {
+    use super::*;
+
     #[test]
     fn the_model_hears_silence_around_the_words() {
         let chunk = vec![0.5f32; 1000];
@@ -776,13 +808,46 @@ mod with_models {
     }
 
     /// With an English recording (16 kHz or any rate): `COUCOU_TEST_WAV=…`.
-    /// With Lessac downloaded: the natural voice synthesizes real audio.
+    /// With Kitten downloaded: the natural voice synthesizes real audio.
     #[test]
     #[ignore]
     fn the_natural_voice_speaks() {
         let wav = super::tts_say("Paris is the capital of France.").expect("natural voice");
         assert!(wav.len() > 20_000, "only {} bytes", wav.len());
-        let _ = std::fs::write("/tmp/opencode/lessac-test.wav", &wav);
+        let _ = std::fs::write("/tmp/opencode/kitten-test.wav", &wav);
+    }
+
+    /// With Kitten downloaded: load, then synthesize short, medium and long
+    /// answers. Run with `cargo test --release ... -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn benchmark_kitten_voice() {
+        #[cfg(target_os = "linux")]
+        fn rss_kb() -> u64 {
+            std::fs::read_to_string("/proc/self/status")
+                .ok()
+                .and_then(|s| s.lines().find(|l| l.starts_with("VmRSS:")).and_then(|l| l.split_whitespace().nth(1)?.parse().ok()))
+                .unwrap_or(0)
+        }
+        #[cfg(not(target_os = "linux"))]
+        fn rss_kb() -> u64 { 0 }
+        println!("rss before load: {} MB", rss_kb() / 1024);
+        let started = Instant::now();
+        let tts = super::tts().expect("KittenTTS Mini must be downloaded");
+        println!("load: {:?}; rss: {} MB; model directory: {}", started.elapsed(), rss_kb() / 1024, super::TTS.dir().display());
+        for (name, text) in [
+            ("short", "The capital of France is Paris."),
+            ("medium", "The capital of France is Paris, a city on the Seine with a long history, many museums, and a famous tower that visitors come to see from all over the world."),
+            ("long", "Coucou is a small assistant that lives at the top of the screen. It listens for a wake phrase, sends the words to OpenCode, and reads the answer aloud. This benchmark checks how quickly the local KittenTTS Mini voice turns a longer answer into audio on this computer, so the spoken reply does not make the user wait too long."),
+        ] {
+            let started = Instant::now();
+            let audio = tts
+                .generate_with_config(text, &GenerationConfig { sid: 1, speed: 1.0, ..Default::default() }, None::<fn(&[f32], f32) -> bool>)
+                .expect("Kitten synthesis");
+            let wall = started.elapsed();
+            let seconds = audio.samples().len() as f64 / audio.sample_rate().max(1) as f64;
+            println!("{name}: {wall:?} for {seconds:.2}s of {}-Hz audio ({:.2}x real-time); rss: {} MB", audio.sample_rate(), seconds / wall.as_secs_f64().max(0.001), rss_kb() / 1024);
+        }
     }
 
     /// With v2 downloaded: deletes the old multilingual set, and never loads it.

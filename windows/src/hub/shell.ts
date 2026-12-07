@@ -87,7 +87,7 @@ const DEFAULT_STATUS: FlowStatus = {
     defaultStyle: "natural", summaryEngine: "claude", openAtLaunch: true, voice: false, voiceOutput: "system", voiceGender: "female", muteOthers: true,
     oneTapHandsFree: false,
   },
-  models: { parakeet: { state: "missing" }, tts: { state: "missing" }, downloadMb: 691, ttsMb: 63 },
+  models: { parakeet: { state: "missing" }, tts: { state: "missing" }, downloadMb: 691, ttsMb: 81 },
   keys: "ok",
   hasClaudeKey: false,
   hasOpencode: false,
@@ -148,7 +148,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       text = models === "downloading" ? t("Downloading the voice model…") : t("Download the voice model to dictate");
     } else if (status.keys !== "ok" && status.keys !== "wayland") {
       color = "#f7b32b";
-      text = t("Use the pill's microphone to dictate");
+      text = t("Dictation is unavailable on this desktop");
     } else {
       color = "#34d399";
       text = t("Ready · hold {0}", { 0: keyLabel(status.keys === "wayland" ? "wayland" : flowKeyId(status.prefs), status.platform) });

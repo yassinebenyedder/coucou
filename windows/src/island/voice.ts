@@ -19,7 +19,7 @@ interface Say {
   id: number;
   text: string;
   lang: string | null;
-  /** ElevenLabs' MP3 or Lessac's WAV, base64. */
+  /** ElevenLabs' MP3 or KittenTTS's WAV, base64. */
   audio: string | null;
   mime: string | null;
   gender: "female" | "male";

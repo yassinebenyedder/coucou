@@ -4864,21 +4864,6 @@
       "ko": "다시 붙여넣기",
       "ja": "もう一度貼り付け"
     },
-    "Coucou can't watch the keyboard here: use the pill's microphone to dictate.": {
-      "zh-Hans": "Coucou 在这里无法监听键盘：请用胶囊上的麦克风听写。",
-      "hi": "Coucou यहाँ कीबोर्ड नहीं देख सकता: बोलकर लिखने के लिए पिल का माइक्रोफ़ोन इस्तेमाल करें।",
-      "es": "Coucou no puede vigilar el teclado aquí: usa el micrófono de la píldora para dictar.",
-      "ar": "لا يستطيع Coucou مراقبة لوحة المفاتيح هنا: استخدم ميكروفون الكبسولة للإملاء.",
-      "fr": "Coucou ne peut pas surveiller le clavier ici : utilise le micro de la pilule pour dicter.",
-      "bn": "Coucou এখানে কিবোর্ড দেখতে পারে না: ডিক্টেট করতে পিলের মাইক্রোফোন ব্যবহার করুন।",
-      "pt-BR": "O Coucou não consegue observar o teclado aqui: use o microfone da pílula para ditar.",
-      "ru": "Здесь Coucou не может следить за клавиатурой: диктуйте через микрофон на пилюле.",
-      "id": "Coucou tidak bisa memantau keyboard di sini: gunakan mikrofon pil untuk mendikte.",
-      "de": "Coucou kann hier die Tastatur nicht überwachen: Nutze zum Diktieren das Mikrofon der Kapsel.",
-      "tr": "Coucou burada klavyeyi izleyemiyor: dikte etmek için aracın mikrofonunu kullan.",
-      "ko": "여기선 Coucou가 키보드를 볼 수 없어요. 받아쓰는 모찌의 마이크를 써 주세요.",
-      "ja": "ここでは Coucou がキーボードを監視できません：口述にはピルのマイクを使ってください。"
-    },
     "System default": {
       "zh-Hans": "系统默认",
       "hi": "सिस्टम डिफ़ॉल्ट",
@@ -5163,21 +5148,6 @@
       "tr": "Dikte etmek için ses modelini indir",
       "ko": "받아쓰기하려면 음성 모델을 받아 주세요",
       "ja": "口述するには音声モデルをダウンロード"
-    },
-    "Use the pill's microphone to dictate": {
-      "zh-Hans": "用胶囊上的麦克风听写",
-      "hi": "डिक्टेट करने के लिए पिल का माइक्रोफ़ोन इस्तेमाल करें",
-      "es": "Usa el micrófono de la píldora para dictar",
-      "ar": "استخدم ميكروفون الكبسولة للإملاء",
-      "fr": "Utilise le micro de la pilule pour dicter",
-      "bn": "ডিক্টেট করতে পিলের মাইক্রোফোন ব্যবহার করুন",
-      "pt-BR": "Use o microfone da pílula para ditar",
-      "ru": "Диктуйте через микрофон на пилюле",
-      "id": "Gunakan mikrofon pil untuk mendikte",
-      "de": "Zum Diktieren das Mikrofon der Kapsel verwenden",
-      "tr": "Dikte etmek için aracın mikrofonunu kullan",
-      "ko": "받아쓰는 모찌의 마이크로 받아쓰기",
-      "ja": "口述にはピルのマイクを使ってください"
     },
     "Copied · press Ctrl+V to paste": {
       "zh-Hans": "已复制 · 按 Ctrl+V 粘贴",
@@ -6964,36 +6934,6 @@
       "ko": "키 없음: 채팅은 위의 Claude 구독을 사용할 수 있습니다.",
       "ja": "キーなし: チャットは上の Claude サブスクリプションを使えます。"
     },
-    "Bottom-left": {
-      "zh-Hans": "左下",
-      "hi": "नीचे-बाएँ",
-      "es": "Abajo a la izquierda",
-      "ar": "أسفل اليسار",
-      "fr": "Bas gauche",
-      "bn": "নিচে-বামে",
-      "pt-BR": "Inferior esquerdo",
-      "ru": "Снизу слева",
-      "id": "Bawah-kiri",
-      "de": "Unten links",
-      "tr": "Sol alt",
-      "ko": "왼쪽 아래",
-      "ja": "左下"
-    },
-    "Bottom-right": {
-      "zh-Hans": "右下",
-      "hi": "नीचे-दाएँ",
-      "es": "Abajo a la derecha",
-      "ar": "أسفل اليمين",
-      "fr": "Bas droite",
-      "bn": "নিচে-ডানে",
-      "pt-BR": "Inferior direito",
-      "ru": "Снизу справа",
-      "id": "Bawah-kanan",
-      "de": "Unten rechts",
-      "tr": "Sağ alt",
-      "ko": "오른쪽 아래",
-      "ja": "右下"
-    },
     "Show in compact island": {
       "zh-Hans": "在紧凑岛中显示",
       "hi": "कॉम्पैक्ट आइलैंड में दिखाएं",
@@ -7383,36 +7323,6 @@
       "tr": "Kopyalandı: oturumun terminaline yapıştır.",
       "ko": "복사됨: 세션의 터미널에 붙여 넣으세요.",
       "ja": "コピーしました：セッションのターミナルに貼り付けてください。"
-    },
-    "Hide the pill until I dictate": {
-      "zh-Hans": "听写前隐藏胶囊",
-      "hi": "बोलने तक पिल छिपाएँ",
-      "es": "Ocultar la píldora hasta que dicte",
-      "ar": "إخفاء الكبسولة حتى أبدأ الإملاء",
-      "fr": "Masquer la pastille jusqu'à ce que je dicte",
-      "bn": "বলা শুরু না করা পর্যন্ত পিল লুকান",
-      "pt-BR": "Ocultar a pílula até eu ditar",
-      "ru": "Скрывать капсулу, пока я не диктую",
-      "id": "Sembunyikan pil sampai saya mendikte",
-      "de": "Pille ausblenden, bis ich diktiere",
-      "tr": "Ben dikte edene kadar hapı gizle",
-      "ko": "받아쓰기할 때까지 필 숨기기",
-      "ja": "音声入力するまでピルを隠す"
-    },
-    "It shows only while you dictate, record a call or get a message. The dictation key still works.": {
-      "zh-Hans": "仅在听写、录制通话或收到消息时显示。听写键仍然有效。",
-      "hi": "यह केवल बोलते, कॉल रिकॉर्ड करते या संदेश आने पर दिखता है। डिक्टेशन कुंजी पहले की तरह काम करती है।",
-      "es": "Solo aparece cuando dictas, grabas una llamada o recibes un mensaje. La tecla de dictado sigue funcionando.",
-      "ar": "تظهر فقط عند الإملاء أو تسجيل مكالمة أو وصول رسالة. يظل مفتاح الإملاء يعمل.",
-      "fr": "Elle n'apparaît que quand tu dictes, enregistres un appel ou reçois un message. La touche de dictée fonctionne toujours.",
-      "bn": "এটি শুধু বলার সময়, কল রেকর্ড করার সময় বা বার্তা এলে দেখা যায়। ডিক্টেশন কী আগের মতোই কাজ করে।",
-      "pt-BR": "Aparece só quando você dita, grava uma chamada ou recebe uma mensagem. A tecla de ditado continua funcionando.",
-      "ru": "Показывается только при диктовке, записи звонка или сообщении. Клавиша диктовки по-прежнему работает.",
-      "id": "Hanya muncul saat Anda mendikte, merekam panggilan, atau menerima pesan. Tombol dikte tetap berfungsi.",
-      "de": "Sie erscheint nur beim Diktieren, bei einer Anrufaufnahme oder einer Nachricht. Die Diktiertaste funktioniert weiterhin.",
-      "tr": "Yalnızca dikte ederken, bir görüşmeyi kaydederken veya mesaj gelince görünür. Dikte tuşu yine çalışır.",
-      "ko": "받아쓰기하거나 통화를 녹음하거나 메시지가 올 때만 표시됩니다. 받아쓰기 키는 그대로 작동합니다.",
-      "ja": "音声入力中、通話の録音中、メッセージが届いたときだけ表示されます。音声入力キーはそのまま使えます。"
     },
     "Let the phone start Claude Code sessions": {
       "zh-Hans": "允许手机启动 Claude Code 会话",
@@ -7819,21 +7729,6 @@
       "ko": "자연스러운 목소리",
       "ja": "自然な声"
     },
-    "Natural voice (Lessac, offline)": {
-      "zh-Hans": "自然语音（Lessac，离线）",
-      "hi": "प्राकृतिक आवाज़ (Lessac, ऑफ़लाइन)",
-      "es": "Voz natural (Lessac, sin conexión)",
-      "ar": "صوت طبيعي (Lessac، دون اتصال)",
-      "fr": "Voix naturelle (Lessac, hors ligne)",
-      "bn": "প্রাকৃতিক কণ্ঠ (Lessac, অফলাইন)",
-      "pt-BR": "Voz natural (Lessac, offline)",
-      "ru": "Естественный голос (Lessac, офлайн)",
-      "id": "Suara alami (Lessac, offline)",
-      "de": "Natürliche Stimme (Lessac, offline)",
-      "tr": "Doğal ses (Lessac, çevrimdışı)",
-      "ko": "자연스러운 목소리(Lessac, 오프라인)",
-      "ja": "自然な声（Lessac、オフライン）"
-    },
     "A clear female voice, downloaded once (about {0} MB).": {
       "zh-Hans": "清晰的女声，只需下载一次（约 {0} MB）。",
       "hi": "स्पष्ट महिला आवाज़, एक बार डाउनलोड करें (लगभग {0} MB)।",
@@ -7848,6 +7743,36 @@
       "tr": "Net bir kadın sesi, bir kez indirilir (yaklaşık {0} MB).",
       "ko": "선명한 여성 목소리, 한 번만 다운로드합니다(약 {0}MB).",
       "ja": "クリアな女性の声。1回だけダウンロードします（約 {0} MB）。"
+    },
+    "Natural voice (KittenTTS Mini, offline)": {
+      "zh-Hans": "自然语音（KittenTTS Mini，离线）",
+      "hi": "प्राकृतिक आवाज़ (KittenTTS Mini, ऑफ़लाइन)",
+      "es": "Voz natural (KittenTTS Mini, sin conexión)",
+      "ar": "صوت طبيعي (KittenTTS Mini، دون اتصال)",
+      "fr": "Voix naturelle (KittenTTS Mini, hors ligne)",
+      "bn": "প্রাকৃতিক কণ্ঠ (KittenTTS Mini, অফলাইন)",
+      "pt-BR": "Voz natural (KittenTTS Mini, offline)",
+      "ru": "Естественный голос (KittenTTS Mini, офлайн)",
+      "id": "Suara alami (KittenTTS Mini, offline)",
+      "de": "Natürliche Stimme (KittenTTS Mini, offline)",
+      "tr": "Doğal ses (KittenTTS Mini, çevrimdışı)",
+      "ko": "자연스러운 목소리(KittenTTS Mini, 오프라인)",
+      "ja": "自然な声（KittenTTS Mini、オフライン）"
+    },
+    "Dictation is unavailable on this desktop": {
+      "zh-Hans": "此桌面无法使用听写",
+      "hi": "इस डेस्कटॉप पर डिक्टेशन उपलब्ध नहीं है",
+      "es": "El dictado no está disponible en este escritorio",
+      "ar": "الإملاء غير متاح على سطح المكتب هذا",
+      "fr": "La dictée n'est pas disponible sur ce bureau",
+      "bn": "এই ডেস্কটপে ডিক্টেশন উপলব্ধ নয়",
+      "pt-BR": "O ditado não está disponível nesta área de trabalho",
+      "ru": "Диктовка недоступна на этом рабочем столе",
+      "id": "Dikte tidak tersedia di desktop ini",
+      "de": "Diktieren ist auf diesem Desktop nicht verfügbar",
+      "tr": "Bu masaüstünde dikte kullanılamıyor",
+      "ko": "이 데스크톱에서는 받아쓰기를 사용할 수 없습니다",
+      "ja": "このデスクトップではディクテーションを利用できません"
     }
   }
 }

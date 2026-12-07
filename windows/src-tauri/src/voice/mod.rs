@@ -361,9 +361,9 @@ struct Say {
     id: u64,
     text: String,
     lang: Option<&'static str>,
-    /// ElevenLabs' MP3 or the natural voice's WAV, base64.
+    /// ElevenLabs' MP3 or KittenTTS's WAV, base64.
     audio: Option<String>,
-    /// "audio/mpeg" for ElevenLabs, "audio/wav" for Lessac.
+    /// "audio/mpeg" for ElevenLabs, "audio/wav" for KittenTTS.
     mime: Option<&'static str>,
     gender: String,
 }
@@ -386,14 +386,14 @@ fn speak(app: &AppHandle, text: &str) {
     } else {
         None
     };
-    // Lessac is an English voice: a French answer keeps the system voice.
+    // KittenTTS is an English voice: a French answer keeps the system voice.
     let local = if cloud.is_none() && lang.is_none() {
         crate::speech::tts_say(text).map(|wav| (base64(&wav), Some("audio/wav")))
     } else {
         None
     };
     let (audio, mime) = cloud.or(local).map_or((None, None), |(audio, mime)| {
-        crate::log::line(format!("voice: speaking with {}", if mime == Some("audio/wav") { "Lessac" } else { "ElevenLabs" }));
+        crate::log::line(format!("voice: speaking with {}", if mime == Some("audio/wav") { "KittenTTS" } else { "ElevenLabs" }));
         (Some(audio), mime)
     });
     if audio.is_none() {

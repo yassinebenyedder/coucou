@@ -162,9 +162,9 @@ OpenCode's own data directory and is read live.
 Your voice never leaves the computer. With Claude's clean-up (Flow → Styles),
 a call's summary or « OK Coucou », the text — never the audio — goes to the
 provider you chose; an ElevenLabs voice for the answers sends them to
-ElevenLabs with yours. On Linux, **Lessac** — a natural offline voice, downloaded
-once from Settings → Voice — speaks the answers on the CPU; the `.deb` brings
-`espeak-ng-data`, which it needs. « OK Coucou » needs no Anthropic key: install
+ElevenLabs with yours. On Linux, **KittenTTS Mini** — a natural offline voice,
+downloaded once from Settings → Voice — speaks the answers on the CPU; the
+`.deb` brings `espeak-ng-data`, which it needs. « OK Coucou » needs no Anthropic key: install
 OpenCode and sign in once with `opencode auth login`.
 
 ## Your pills
