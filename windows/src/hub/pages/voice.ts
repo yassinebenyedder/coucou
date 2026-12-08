@@ -4,7 +4,7 @@
 import { h, clear } from "../../views/dom";
 import { t } from "../../i18n/i18n";
 import { Bridge, onEvent } from "../../core/bridge";
-import { FlowBridge, type ModelsStatus, type VoiceOutput } from "../../core/flow";
+import { FlowBridge, type FlowPrefs, type ModelsStatus, type VoiceOutput } from "../../core/flow";
 import type { HubContext } from "../shell";
 import { button, card, divider, label, row, segmented, toggle } from "../ui";
 import { modelsControl } from "./flowsettings";
@@ -43,6 +43,39 @@ function ttsControl(ctx: HubContext): HTMLElement {
   });
   return el;
 }
+function tunisianControl(ctx: HubContext): HTMLElement {
+  const el = h("div", { style: "display:flex;align-items:center;gap:8px" });
+  const draw = (models: ModelsStatus) => {
+    clear(el);
+    const m = models.tunisian;
+    if (m.state === "missing") {
+      el.append(button(t("Download"), () => void FlowBridge.downloadTunisian(), "primary"));
+    } else if (m.state === "downloading") {
+      el.append(
+        h("div", { class: "hub-progress" }, h("i", { style: `width:${Math.round(m.fraction * 100)}%` })),
+        h("span", { class: "hub-note", text: `${Math.round(m.fraction * 100)} %` }),
+      );
+    } else if (m.state === "failed") {
+      el.append(
+        h("span", { class: "hub-note", text: m.error, title: m.error, style: "max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }),
+        button(t("Retry"), () => void FlowBridge.downloadTunisian()),
+      );
+    } else {
+      el.append(
+        h("span", { class: "hub-note", style: "color:var(--hub-green)", text: `✓ ${t("Installed")}` }),
+        button(t("Remove"), () => void FlowBridge.removeTunisian(), "", true),
+      );
+    }
+  };
+  draw(ctx.status.models);
+  void onEvent<ModelsStatus>("speech-models", (models) => {
+    if (!el.isConnected) return;
+    ctx.status.models = models;
+    draw(models);
+  });
+  return el;
+}
+
 /** Where secrets.rs keeps the keys on this OS (same words as Notch → Chat). */
 const KEY_STORE = navigator.userAgent.includes("Windows") ? "Windows Credential Manager" : "Secret Service (GNOME Keyring, KWallet)";
 
@@ -78,13 +111,18 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
   const prefs = status.prefs;
   page.append(ctx.hero("voice", "OK Coucou", t("Say « OK Coucou », then ask anything — OpenCode answers, using the MCP servers you configured there.")));
 
-  const ready = status.models.parakeet.state === "ready";
+  const ready = prefs.stt === "tunisian" ? status.models.tunisian.state === "ready" : status.models.parakeet.state === "ready";
   page.append(label(t("Listening")));
+  const sttOptions: [FlowPrefs["stt"], string][] = [["parakeet", t("English (Parakeet)")], ["tunisian", t("Tunisian Arabic (Vosk)")]];
   const main = card(
     row(t("Listen for « OK Coucou »"), t("The microphone stays open; only what follows « OK Coucou » goes further."),
       toggle(prefs.voice, (on) => void ctx.setPrefs((p) => (p.voice = on)).then(() => ctx.navigate("voice")))),
     divider(),
-    row(t("Parakeet, on your computer"), t("Hears « OK Coucou » here, without the internet."), modelsControl(ctx, () => ctx.navigate("voice"))),
+    row(t("Speech model"), null, segmented(sttOptions, prefs.stt, (v) => void ctx.setPrefs((p) => (p.stt = v)).then(() => ctx.navigate("voice")))),
+    divider(),
+    prefs.stt === "tunisian"
+      ? row(t("Tunisian Arabic (Vosk, offline)"), t("The small Tunisian model, downloaded once (about {0} MB).", { 0: status.models.tunisianMb }), tunisianControl(ctx))
+      : row(t("Parakeet, on your computer"), t("Hears « OK Coucou » here, without the internet."), modelsControl(ctx, () => ctx.navigate("voice"))),
   );
   if (prefs.voice && !status.hasOpencode) {
     main.append(h("div", { class: "hub-warn", text: t("Coucou answers with OpenCode: install it, then sign in once with `opencode auth login`.") }));
@@ -102,7 +140,11 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
   if (prefs.voiceOutput === "system") {
     answers.append(
       divider(),
-      row(t("Natural voice (KittenTTS Mini, offline)"), t("A clear female voice, downloaded once (about {0} MB).", { 0: status.models.ttsMb }), ttsControl(ctx)),
+      row(
+        t("Natural voice (Kokoro, offline)"),
+        t("A clear female voice, downloaded once (about {0} MB). English answers only; Tunisian Arabic answers stay as text.", { 0: status.models.ttsMb }),
+        ttsControl(ctx),
+      ),
     );
   }
   if (prefs.voiceOutput === "elevenlabs") {

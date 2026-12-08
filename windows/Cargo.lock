@@ -813,6 +813,7 @@ dependencies = [
  "gtk",
  "keyring",
  "libc",
+ "libloading",
  "lopdf",
  "mdns-sd",
  "miniz_oxide 0.8.9",
@@ -837,6 +838,7 @@ dependencies = [
  "windows 0.61.3",
  "windows-core 0.62.2",
  "x11rb",
+ "zip",
 ]
 
 [[package]]

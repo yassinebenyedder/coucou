@@ -7,8 +7,9 @@
 // « Hey » on its own also wakes it. What you said after the wake word goes to
 // the user's own OpenCode over ACP (acp.rs),
 // never the audio. Mochi shows it all in the pill at the bottom of the screen —
-// listening, thinking as the answer streams in, then speaking it with the
-// system's voice (the pill's speechSynthesis) or ElevenLabs with the user's key.
+// listening, thinking as the answer streams in, then speaking it with Kokoro,
+// the system's voice, or ElevenLabs with the user's key. Tunisian Arabic
+// answers stay as text in the island.
 //
 // It stops listening while you dictate, while a call is recorded and while it
 // speaks itself.
@@ -94,6 +95,7 @@ pub fn sync(app: &AppHandle) {
             if !dictation && !crate::notes::is_recording(app) {
                 speech::unload();
             }
+            speech::shutdown_tts();
             crate::log::line("voice: « OK Coucou » off");
         }
         _ => {}
@@ -110,6 +112,7 @@ pub fn shutdown() {
         // for it rather than leaving OpenCode behind.
         let _ = running.done.recv_timeout(Duration::from_secs(6));
     }
+    speech::shutdown_tts();
 }
 
 /// « OK Coucou » is listening (the voice model stays loaded).
@@ -298,17 +301,42 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             vad.hangover = 25;
             hide_at = None;
             show(&app, Some(VoiceView { phase: "thinking".into(), heard: question.clone(), answer: String::new() }));
-            // OpenCode's answer grows in the pill while it writes.
+            // OpenCode's answer grows in the pill while it writes. With the
+            // local voice, speak each finished sentence immediately instead of
+            // waiting for the whole answer.
+            let output = crate::flow::get(&app)
+                .map(|f| f.store.lock().unwrap().prefs.voice_output.clone())
+                .unwrap_or_else(|| "system".into());
+            let mut speech = if output == "system" { SpeechStream::start(&app) } else { None };
+            let mut buffer = SpeechBuffer::default();
+            let mut fed = String::new();
+            let mut speech_started = false;
             let mut streamed = String::new();
             let reply = brain.respond(&app, &question, &mut |text| {
                 if text != streamed {
                     streamed = text.to_string();
-                    show(&app, Some(VoiceView { phase: "thinking".into(), heard: question.clone(), answer: text.to_string() }));
+                    show(&app, Some(VoiceView {
+                        phase: if speech_started { "speaking" } else { "thinking" }.into(),
+                        heard: question.clone(),
+                        answer: text.to_string(),
+                    }));
+                }
+                if let Some(s) = &speech {
+                    if text.starts_with(&fed) && text.len() > fed.len() {
+                        for segment in buffer.push(&text[fed.len()..]) {
+                            if !has_arabic(&segment) {
+                                s.say(segment);
+                                speech_started = true;
+                            }
+                        }
+                        fed = text.to_string();
+                    }
                 }
             });
             let reply = match reply {
                 Ok(reply) => reply,
                 Err(err) => {
+                    finish_speech(speech.take(), &mut buffer, &fed, "");
                     if stop.load(Ordering::Relaxed) {
                         break;
                     }
@@ -324,6 +352,7 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             };
             let answer = reply.text;
             if answer.is_empty() {
+                finish_speech(speech.take(), &mut buffer, &fed, "");
                 let message = crate::i18n::t("OpenCode didn't answer.");
                 show(&app, Some(VoiceView {
                     phase: "speaking".into(),
@@ -338,7 +367,11 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
                 continue;
             }
             show(&app, Some(VoiceView { phase: "speaking".into(), heard: question.clone(), answer: answer.clone() }));
-            speak(&app, &answer);
+            if speech.is_some() {
+                finish_speech(speech.take(), &mut buffer, &fed, &answer);
+            } else {
+                speak(&app, &answer);
+            }
             vad.reset();
             // Drop what the microphone heard of Coucou's own voice.
             while rx.try_recv().is_ok() {}
@@ -361,11 +394,127 @@ struct Say {
     id: u64,
     text: String,
     lang: Option<&'static str>,
-    /// ElevenLabs' MP3 or KittenTTS's WAV, base64.
+    /// ElevenLabs' MP3 or Kokoro's WAV, base64.
     audio: Option<String>,
-    /// "audio/mpeg" for ElevenLabs, "audio/wav" for KittenTTS.
+    /// "audio/mpeg" for ElevenLabs, "audio/wav" for Kokoro.
     mime: Option<&'static str>,
     gender: String,
+}
+
+/// Arabic answers are shown in the island and read by the user; the English
+/// voice must not try to pronounce them.
+fn has_arabic(text: &str) -> bool {
+    text.chars().any(|c| matches!(c as u32, 0x0600..=0x06ff | 0x0750..=0x077f | 0x08a0..=0x08ff | 0xfb50..=0xfdff | 0xfe70..=0xfeff))
+}
+
+/// Splits the streaming answer at sentence boundaries, so the first sentence
+/// can be spoken while OpenCode is still writing.
+#[derive(Default)]
+struct SpeechBuffer {
+    text: String,
+}
+
+impl SpeechBuffer {
+    fn push(&mut self, chunk: &str) -> Vec<String> {
+        self.text.push_str(chunk);
+        self.take(false)
+    }
+
+    fn flush(&mut self) -> Vec<String> {
+        self.take(true)
+    }
+
+    fn take(&mut self, flush: bool) -> Vec<String> {
+        let mut out = Vec::new();
+        loop {
+            let Some(end) = self.next_end(flush) else { break };
+            let raw: String = self.text.drain(..end).collect();
+            let clean = brain::spoken_text(&raw);
+            if !clean.is_empty() {
+                out.push(clean);
+            }
+        }
+        out
+    }
+
+    fn next_end(&self, flush: bool) -> Option<usize> {
+        let mut boundary = None;
+        let mut chars = 0;
+        for (i, c) in self.text.char_indices() {
+            chars += 1;
+            if matches!(c, '.' | '!' | '?' | '؛' | '؟' | '\n') {
+                let after = self.text[i + c.len_utf8()..].chars().next();
+                if chars >= 5 && after.map_or(true, char::is_whitespace) {
+                    boundary = Some(i + c.len_utf8());
+                    break;
+                }
+            }
+            if chars >= 220 {
+                boundary = self.text[..i].rfind(char::is_whitespace).map(|space| space + 1).or(Some(i));
+                break;
+            }
+        }
+        if boundary.is_some() {
+            return boundary;
+        }
+        (flush && !self.text.trim().is_empty()).then_some(self.text.len())
+    }
+}
+
+struct SpeechStream {
+    tx: Option<mpsc::Sender<String>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl SpeechStream {
+    fn start(app: &AppHandle) -> Option<Self> {
+        let (tx, rx) = mpsc::channel::<String>();
+        let app = app.clone();
+        let worker = match std::thread::Builder::new().name("coucou-speech".into()).spawn(move || {
+            while let Ok(text) = rx.recv() {
+                if !text.trim().is_empty() {
+                    speak(&app, &text);
+                }
+            }
+        }) {
+            Ok(worker) => worker,
+            Err(err) => {
+                crate::log::line(format!("voice: could not start speech: {err}"));
+                return None;
+            }
+        };
+        Some(Self { tx: Some(tx), worker: Some(worker) })
+    }
+
+    fn say(&self, text: String) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(text);
+        }
+    }
+
+    fn finish(mut self) {
+        self.tx.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn finish_speech(speech: Option<SpeechStream>, buffer: &mut SpeechBuffer, fed: &str, answer: &str) {
+    let Some(speech) = speech else { return };
+    if !answer.is_empty() && answer.starts_with(fed) && answer.len() > fed.len() {
+        for segment in buffer.push(&answer[fed.len()..]) {
+            if !has_arabic(&segment) {
+                speech.say(segment);
+            }
+        }
+    }
+    for segment in buffer.flush() {
+        if !has_arabic(&segment) {
+            speech.say(segment);
+        }
+    }
+    speech.finish();
 }
 
 /// Says `text` and returns once it is said (or after a sensible time).
@@ -380,20 +529,24 @@ fn speak(app: &AppHandle, text: &str) {
         std::thread::sleep(Duration::from_millis(1500));
         return;
     }
+    if has_arabic(text) {
+        crate::log::line("voice: Arabic answer, text only");
+        return;
+    }
     let lang = wake::speech_lang(text);
     let cloud = if output == "elevenlabs" {
         elevenlabs(text, &gender).map(|mp3| (base64(&mp3), Some("audio/mpeg")))
     } else {
         None
     };
-    // KittenTTS is an English voice: a French answer keeps the system voice.
+    // Kokoro is English only; French is left to the system voice.
     let local = if cloud.is_none() && lang.is_none() {
         crate::speech::tts_say(text).map(|wav| (base64(&wav), Some("audio/wav")))
     } else {
         None
     };
     let (audio, mime) = cloud.or(local).map_or((None, None), |(audio, mime)| {
-        crate::log::line(format!("voice: speaking with {}", if mime == Some("audio/wav") { "KittenTTS" } else { "ElevenLabs" }));
+        crate::log::line(format!("voice: speaking with {}", if mime == Some("audio/wav") { "Kokoro" } else { "ElevenLabs" }));
         (Some(audio), mime)
     });
     if audio.is_none() {
@@ -544,6 +697,20 @@ mod tests {
         assert_eq!(pick_voice(&voices, "male").as_deref(), Some("b"));
         assert_eq!(pick_voice(&voices, "female").as_deref(), Some("c"));
         assert_eq!(pick_voice(&[], "female"), None);
+    }
+
+    #[test]
+    fn arabic_answers_are_left_as_text() {
+        assert!(!has_arabic("The capital of France is Paris."));
+        assert!(has_arabic("عسلامة، شنوة حوالك؟"));
+        assert!(has_arabic("Tunisie تونس"));
+    }
+
+    #[test]
+    fn sentences_are_said_while_the_answer_is_still_writing() {
+        let mut buffer = SpeechBuffer::default();
+        assert_eq!(buffer.push("The capital of France is Paris. The city"), vec!["The capital of France is Paris."]);
+        assert_eq!(buffer.flush(), vec!["The city"]);
     }
 }
 

@@ -8,9 +8,11 @@
 // ~/.local/share/coucou/Models (Linux). From then on everything runs offline.
 
 pub mod audio;
+pub mod vosk;
 
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -18,7 +20,7 @@ use serde::Serialize;
 use sherpa_onnx::{
     GenerationConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineSpeakerDiarization,
     OfflineSpeakerDiarizationConfig, OfflineTransducerModelConfig, OfflineTts, OfflineTtsConfig,
-    OfflineTtsKittenModelConfig,
+    OfflineTtsKokoroModelConfig,
 };
 use tauri::{AppHandle, Emitter};
 
@@ -26,6 +28,17 @@ use crate::notes::builder::{TimedWord, Turn};
 
 /// Every model works on 16 kHz mono.
 pub const SAMPLE_RATE: u32 = 16_000;
+
+/// Which on-device recognizer is selected ("parakeet" or "tunisian").
+static STT_TUNISIAN: AtomicBool = AtomicBool::new(false);
+
+pub fn set_stt(engine: &str) {
+    STT_TUNISIAN.store(engine == "tunisian", Ordering::Relaxed);
+}
+
+pub fn stt_tunisian() -> bool {
+    STT_TUNISIAN.load(Ordering::Relaxed)
+}
 
 struct ModelFile {
     name: &'static str,
@@ -116,40 +129,45 @@ pub static DIARIZER: ModelSet = ModelSet {
     ],
 };
 
-/// The natural voice of « Hey OpenCode »: KittenTTS Mini 0.8 (80M
-/// parameters), through the same sherpa-onnx / ONNX Runtime CPU as Parakeet.
-/// It uses the system's espeak-ng-data for phonemes, so only the model,
-/// voices and tokens are downloaded (about 81 MB). Bella (sid 1) is the warm
-/// female voice that replaces Lessac.
+/// The English voice of « Hey OpenCode »: Kokoro 82M, through the same
+/// sherpa-onnx / ONNX Runtime CPU as Parakeet. It uses the system's
+/// espeak-ng-data for phonemes, so only the model, voices and tokens are
+/// downloaded (about 351 MB). The full-precision model is about twice as fast
+/// as the int8 one on this CPU, and sounds better. Bella (sid 1) is the warm
+/// female voice.
 pub static TTS: ModelSet = ModelSet {
-    id: "kitten-tts-mini-0.8",
+    id: "kokoro-en-v0_19",
     files: &[
         ModelFile {
             name: "model.onnx",
-            url: "https://huggingface.co/csukuangfj2/kitten-mini-en-v0_8/resolve/5e67e1579d5119f606e95632a4852b6af936e765/model.onnx",
-            size: 78_268_913,
-            sha256: "d2ba2913a135bf255840c053f6c77d23f735337992f3258cc238caf404e1949c",
+            url: "https://huggingface.co/darkmaniac7/tokforge-assets/resolve/main/kokoro-en-v0_19/model.onnx",
+            size: 345_555_491,
+            sha256: "10ff414106a038ce7e9e0126c6461e4dc8a86efaa89dc91d2009d69fe635e339",
         },
         ModelFile {
             name: "voices.bin",
-            url: "https://huggingface.co/csukuangfj2/kitten-mini-en-v0_8/resolve/5e67e1579d5119f606e95632a4852b6af936e765/voices.bin",
-            size: 3_276_800,
-            sha256: "0e4965b46333db53ce09c73842623bf7055ea62c67f78803cb7ea9c16da6ac2b",
+            url: "https://huggingface.co/darkmaniac7/tokforge-assets/resolve/main/kokoro-en-v0_19/voices.bin",
+            size: 5_755_904,
+            sha256: "a372c67b056ef0b695c375d39b99630d23fb07ad4c8d87aa32a19a62fca523ad",
         },
         ModelFile {
             name: "tokens.txt",
-            url: "https://huggingface.co/csukuangfj2/kitten-mini-en-v0_8/resolve/5e67e1579d5119f606e95632a4852b6af936e765/tokens.txt",
-            size: 1_064,
-            sha256: "934a4188addc7665dd3410256bb622169242357fbb99d840d9351209b486dabb",
+            url: "https://huggingface.co/darkmaniac7/tokforge-assets/resolve/main/kokoro-en-v0_19/tokens.txt",
+            size: 1_078,
+            sha256: "4f31c71282d14af4e926cd12462078fe9d20d00c589e63fe2750a8f56d6d7f7b",
         },
     ],
 };
 
-/// The Lessac model older Coucou builds downloaded. Its voice is no longer
-/// used; remove it once Kitten is ready.
-const LEGACY_TTS_ID: &str = "vits-piper-en_US-lessac-medium";
+/// Models older Coucou builds downloaded. They are not loaded any more, so
+/// they are removed as soon as Coucou starts (or downloads Kokoro).
+const LEGACY_TTS_IDS: &[&str] = &[
+    "kitten-tts-mini-0.8",
+    "vits-piper-en_US-lessac-medium",
+    "kokoro-int8-en-v0_19",
+];
 
-/// espeak-ng's data directory, in the places distributions put it. Kitten
+/// espeak-ng's data directory, in the places distributions put it. Kokoro
 /// needs it for phonemes; without it the natural voice falls back to the system
 /// one.
 pub fn espeak_data_dir() -> Option<PathBuf> {
@@ -192,9 +210,12 @@ pub enum ModelState {
 #[serde(rename_all = "camelCase")]
 pub struct ModelsStatus {
     pub parakeet: ModelState,
+    pub tunisian: ModelState,
     pub tts: ModelState,
     /// Size of the Parakeet + diarizer download in MB.
     pub download_mb: u64,
+    /// Size of the Tunisian Vosk download in MB.
+    pub tunisian_mb: u64,
     /// Size of the natural voice download in MB.
     pub tts_mb: u64,
 }
@@ -215,6 +236,11 @@ fn tts_downloads() -> &'static Mutex<Downloads> {
     D.get_or_init(|| Mutex::new(Downloads { running: false, fraction: 0.0, error: None }))
 }
 
+fn tunisian_downloads() -> &'static Mutex<Downloads> {
+    static D: OnceLock<Mutex<Downloads>> = OnceLock::new();
+    D.get_or_init(|| Mutex::new(Downloads { running: false, fraction: 0.0, error: None }))
+}
+
 /// Both sets count as one download: dictation and the Notetaker are ready together.
 pub fn status() -> ModelsStatus {
     let d = downloads().lock().unwrap();
@@ -223,6 +249,16 @@ pub fn status() -> ModelsStatus {
     } else if PARAKEET.is_present() && DIARIZER.is_present() {
         ModelState::Ready
     } else if let Some(error) = &d.error {
+        ModelState::Failed { error: error.clone() }
+    } else {
+        ModelState::Missing
+    };
+    let v = tunisian_downloads().lock().unwrap();
+    let tunisian = if v.running {
+        ModelState::Downloading { fraction: v.fraction }
+    } else if vosk::ready() {
+        ModelState::Ready
+    } else if let Some(error) = &v.error {
         ModelState::Failed { error: error.clone() }
     } else {
         ModelState::Missing
@@ -239,14 +275,20 @@ pub fn status() -> ModelsStatus {
     };
     ModelsStatus {
         parakeet,
+        tunisian,
         tts,
         download_mb: (PARAKEET.total_size() + DIARIZER.total_size()) / 1_000_000,
+        tunisian_mb: vosk::download_size() / 1_000_000,
         tts_mb: TTS.total_size() / 1_000_000,
     }
 }
 
 pub fn is_ready() -> bool {
-    PARAKEET.is_present()
+    if stt_tunisian() {
+        vosk::ready()
+    } else {
+        PARAKEET.is_present()
+    }
 }
 
 fn emit_status(app: &AppHandle) {
@@ -311,7 +353,7 @@ pub fn download_tts(app: AppHandle) {
         match result {
             Ok(()) => {
                 crate::log::line("natural voice downloaded");
-                remove_legacy_tts_if_replaced();
+                remove_removed_voices();
                 preload_tts();
             }
             Err(err) => crate::log::line(format!("natural voice download failed: {err}")),
@@ -320,23 +362,121 @@ pub fn download_tts(app: AppHandle) {
     });
 }
 
+/// Downloads the Vosk Tunisian model and its runtime, then extracts both.
+pub fn download_tunisian(app: AppHandle) {
+    {
+        let mut d = tunisian_downloads().lock().unwrap();
+        if d.running {
+            return;
+        }
+        d.running = true;
+        d.fraction = 0.0;
+        d.error = None;
+    }
+    emit_status(&app);
+    tauri::async_runtime::spawn(async move {
+        let result = download_vosk_all(&app).await;
+        {
+            let mut d = tunisian_downloads().lock().unwrap();
+            d.running = false;
+            if let Err(err) = &result {
+                d.error = Some(err.clone());
+            }
+        }
+        match result {
+            Ok(()) => {
+                crate::log::line("Tunisian Vosk model downloaded");
+                if stt_tunisian() {
+                    vosk::preload();
+                }
+            }
+            Err(err) => crate::log::line(format!("Tunisian Vosk download failed: {err}")),
+        }
+        emit_status(&app);
+    });
+}
+
+async fn download_vosk_all(app: &AppHandle) -> Result<(), String> {
+    let total = vosk::download_size();
+    let dir = models_dir().join(".vosk-download");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(120))
+        .user_agent(concat!("Coucou/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut done: u64 = 0;
+    let mut last_emit = Instant::now();
+    for (name, url, size, sha) in [
+        (vosk::MODEL_ZIP_NAME, vosk::MODEL_ZIP_URL, vosk::MODEL_ZIP_SIZE, vosk::MODEL_ZIP_SHA),
+        (vosk::RUNTIME_ZIP_NAME, vosk::RUNTIME_ZIP_URL, vosk::RUNTIME_ZIP_SIZE, vosk::RUNTIME_ZIP_SHA),
+    ] {
+        let path = dir.join(name);
+        let part = dir.join(format!("{name}.part"));
+        let mut response = client.get(url).send().await.map_err(|e| e.to_string())?;
+        if !response.status().is_success() {
+            return Err(format!("{name} — HTTP {}", response.status().as_u16()));
+        }
+        let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+        let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+        let mut got: u64 = 0;
+        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+            out.write_all(&chunk).map_err(|e| e.to_string())?;
+            hash.update(&chunk);
+            got += chunk.len() as u64;
+            if got > size {
+                break;
+            }
+            if last_emit.elapsed() > Duration::from_millis(250) {
+                last_emit = Instant::now();
+                tunisian_downloads().lock().unwrap().fraction = (done + got) as f64 / total as f64;
+                emit_status(app);
+            }
+        }
+        out.flush().map_err(|e| e.to_string())?;
+        drop(out);
+        let digest = hash.finish();
+        let hex: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        if got != size || hex != sha {
+            let _ = std::fs::remove_file(&part);
+            return Err(format!("{name}: the file that came in is not the expected one"));
+        }
+        std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
+        done += size;
+    }
+    vosk::extract_model(&dir.join(vosk::MODEL_ZIP_NAME))?;
+    vosk::extract_runtime(&dir.join(vosk::RUNTIME_ZIP_NAME))?;
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// Removes the optional Tunisian STT model and its Vosk runtime.
+pub fn remove_tunisian(app: &AppHandle) {
+    vosk::unload();
+    let _ = std::fs::remove_dir_all(vosk::model_dir());
+    let _ = std::fs::remove_dir_all(vosk::runtime_dir());
+    tunisian_downloads().lock().unwrap().error = None;
+    emit_status(app);
+}
+
 /// Deletes the old multilingual model once the English-only v2 set is ready.
 /// Called at launch and after a successful download, never while v2 is missing:
 /// an offline user keeps what still works until the replacement has arrived.
 pub fn cleanup_legacy_model() {
     remove_legacy_if_replaced();
-    remove_legacy_tts_if_replaced();
+    remove_removed_voices();
 }
 
-fn remove_legacy_tts_if_replaced() {
-    if !TTS.is_present() {
-        return;
-    }
-    let legacy = models_dir().join(LEGACY_TTS_ID);
-    if legacy.is_dir() {
-        match std::fs::remove_dir_all(&legacy) {
-            Ok(()) => crate::log::line("speech: removed the old Lessac voice"),
-            Err(err) => crate::log::line(format!("speech: could not remove the old Lessac voice: {err}")),
+/// Removes the voices from older builds. They are never loaded again.
+fn remove_removed_voices() {
+    for id in LEGACY_TTS_IDS {
+        let dir = models_dir().join(id);
+        if dir.is_dir() {
+            match std::fs::remove_dir_all(&dir) {
+                Ok(()) => crate::log::line(format!("speech: removed the old voice {id}")),
+                Err(err) => crate::log::line(format!("speech: could not remove {id}: {err}")),
+            }
         }
     }
 }
@@ -472,11 +612,13 @@ pub fn remove(app: &AppHandle) {
     emit_status(app);
 }
 
-/// Deletes only the natural voice model.
+/// Deletes only the natural voice model and the voices from older builds.
 pub fn remove_tts(app: &AppHandle) {
     unload_tts();
     let _ = std::fs::remove_dir_all(TTS.dir());
-    let _ = std::fs::remove_dir_all(models_dir().join(LEGACY_TTS_ID));
+    for id in LEGACY_TTS_IDS {
+        let _ = std::fs::remove_dir_all(models_dir().join(id));
+    }
     tts_downloads().lock().unwrap().error = None;
     emit_status(app);
 }
@@ -531,6 +673,10 @@ pub fn recognizer() -> Option<Arc<OfflineRecognizer>> {
 
 /// Loads the model in the background, so the first dictation is not slowed down.
 pub fn preload() {
+    if stt_tunisian() {
+        vosk::preload();
+        return;
+    }
     if !PARAKEET.is_present() || recognizer_slot().lock().unwrap().is_some() {
         return;
     }
@@ -542,9 +688,10 @@ pub fn preload() {
 /// Frees the model's memory (dictation turned off, models removed).
 pub fn unload() {
     *recognizer_slot().lock().unwrap() = None;
+    vosk::unload();
 }
 
-// ── Natural voice (KittenTTS Mini) ───────────────────────────────────────────
+// ── Natural voice (Kokoro 82M) ───────────────────────────────────────────────
 
 fn tts_slot() -> &'static Mutex<Option<Arc<OfflineTts>>> {
     static T: OnceLock<Mutex<Option<Arc<OfflineTts>>>> = OnceLock::new();
@@ -555,7 +702,7 @@ fn tts_ready() -> bool {
     TTS.is_present() && espeak_data_dir().is_some()
 }
 
-/// The loaded Kitten voice, loading it on first use.
+/// The loaded Kokoro voice, loading it on first use.
 pub fn tts() -> Option<Arc<OfflineTts>> {
     if let Some(tts) = tts_slot().lock().unwrap().clone() {
         return Some(tts);
@@ -569,7 +716,7 @@ pub fn tts() -> Option<Arc<OfflineTts>> {
     }
     let data = espeak_data_dir()?;
     let mut config = OfflineTtsConfig::default();
-    config.model.kitten = OfflineTtsKittenModelConfig {
+    config.model.kokoro = OfflineTtsKokoroModelConfig {
         model: Some(TTS.path("model.onnx")),
         voices: Some(TTS.path("voices.bin")),
         tokens: Some(TTS.path("tokens.txt")),
@@ -582,8 +729,8 @@ pub fn tts() -> Option<Arc<OfflineTts>> {
     let started = Instant::now();
     let tts = OfflineTts::create(&config).map(Arc::new);
     match &tts {
-        Some(_) => crate::log::line(format!("natural voice loaded in {:?}", started.elapsed())),
-        None => crate::log::line("natural voice could not be loaded"),
+        Some(_) => crate::log::line(format!("Kokoro loaded in {:?}", started.elapsed())),
+        None => crate::log::line("Kokoro could not be loaded"),
     }
     *tts_slot().lock().unwrap() = tts.clone();
     tts
@@ -600,6 +747,10 @@ pub fn preload_tts() {
 
 fn unload_tts() {
     *tts_slot().lock().unwrap() = None;
+}
+
+pub fn shutdown_tts() {
+    unload_tts();
 }
 
 /// A WAV (16-bit PCM mono) of `text`, or None when the voice isn't ready.
@@ -667,6 +818,9 @@ pub fn padded(chunk: &[f32]) -> Vec<f32> {
 
 /// Transcribes 16 kHz mono audio.
 pub fn transcribe(samples: &[f32]) -> Option<Transcript> {
+    if stt_tunisian() {
+        return vosk::transcribe(samples);
+    }
     let rec = recognizer()?;
     let mut out = Transcript::default();
     for (offset, chunk) in audio::split_for_model(samples, SAMPLE_RATE, MAX_CHUNK_SECONDS) {
@@ -782,7 +936,7 @@ mod tests {
     fn the_downloads_add_up() {
         assert_eq!(PARAKEET.total_size(), 652_282_309 + 7_257_753 + 1_739_080 + 9_384);
         assert!(DIARIZER.total_size() < 40_000_000);
-        assert_eq!(TTS.total_size(), 78_268_913 + 3_276_800 + 1_064);
+        assert_eq!(TTS.total_size(), 345_555_491 + 5_755_904 + 1_078);
         for set in [&PARAKEET, &DIARIZER, &TTS] {
             for f in set.files {
                 assert_eq!(f.sha256.len(), 64, "{}", f.name);
@@ -808,20 +962,32 @@ mod with_models {
     }
 
     /// With an English recording (16 kHz or any rate): `COUCOU_TEST_WAV=…`.
-    /// With Kitten downloaded: the natural voice synthesizes real audio.
+    /// With the Tunisian Vosk model extracted: decode the public sample.
+    #[test]
+    #[ignore]
+    fn transcribes_a_tunisian_recording() {
+        let path = std::env::var("COUCOU_TEST_VOSK_WAV").expect("COUCOU_TEST_VOSK_WAV");
+        let samples = super::audio::read_wav(std::path::Path::new(&path)).expect("wav");
+        let transcript = super::vosk::transcribe(&samples).expect("Vosk");
+        println!("{}\n{:?}", transcript.text, transcript.words.iter().map(|w| (&w.text, w.start, w.end)).collect::<Vec<_>>());
+        assert!(!transcript.text.is_empty());
+        assert!(transcript.text.contains("بالدعم") || transcript.text.contains("تونس"));
+    }
+
+    /// With Kokoro downloaded: the natural voice synthesizes real audio.
     #[test]
     #[ignore]
     fn the_natural_voice_speaks() {
         let wav = super::tts_say("Paris is the capital of France.").expect("natural voice");
         assert!(wav.len() > 20_000, "only {} bytes", wav.len());
-        let _ = std::fs::write("/tmp/opencode/kitten-test.wav", &wav);
+        let _ = std::fs::write("/tmp/opencode/kokoro-test.wav", &wav);
     }
 
-    /// With Kitten downloaded: load, then synthesize short, medium and long
+    /// With Kokoro downloaded: load, then synthesize short, medium and long
     /// answers. Run with `cargo test --release ... -- --ignored --nocapture`.
     #[test]
     #[ignore]
-    fn benchmark_kitten_voice() {
+    fn benchmark_kokoro_voice() {
         #[cfg(target_os = "linux")]
         fn rss_kb() -> u64 {
             std::fs::read_to_string("/proc/self/status")
@@ -833,17 +999,17 @@ mod with_models {
         fn rss_kb() -> u64 { 0 }
         println!("rss before load: {} MB", rss_kb() / 1024);
         let started = Instant::now();
-        let tts = super::tts().expect("KittenTTS Mini must be downloaded");
+        let tts = super::tts().expect("Kokoro must be downloaded");
         println!("load: {:?}; rss: {} MB; model directory: {}", started.elapsed(), rss_kb() / 1024, super::TTS.dir().display());
         for (name, text) in [
             ("short", "The capital of France is Paris."),
             ("medium", "The capital of France is Paris, a city on the Seine with a long history, many museums, and a famous tower that visitors come to see from all over the world."),
-            ("long", "Coucou is a small assistant that lives at the top of the screen. It listens for a wake phrase, sends the words to OpenCode, and reads the answer aloud. This benchmark checks how quickly the local KittenTTS Mini voice turns a longer answer into audio on this computer, so the spoken reply does not make the user wait too long."),
+            ("long", "Coucou is a small assistant that lives at the top of the screen. It listens for a wake phrase, sends the words to OpenCode, and reads the answer aloud. This benchmark checks how quickly the local Kokoro voice turns a longer answer into audio on this computer, so the spoken reply does not make the user wait too long."),
         ] {
             let started = Instant::now();
             let audio = tts
                 .generate_with_config(text, &GenerationConfig { sid: 1, speed: 1.0, ..Default::default() }, None::<fn(&[f32], f32) -> bool>)
-                .expect("Kitten synthesis");
+                .expect("Kokoro synthesis");
             let wall = started.elapsed();
             let seconds = audio.samples().len() as f64 / audio.sample_rate().max(1) as f64;
             println!("{name}: {wall:?} for {seconds:.2}s of {}-Hz audio ({:.2}x real-time); rss: {} MB", audio.sample_rate(), seconds / wall.as_secs_f64().max(0.001), rss_kb() / 1024);

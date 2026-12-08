@@ -84,10 +84,11 @@ export interface HubOptions {
 const DEFAULT_STATUS: FlowStatus = {
   prefs: {
     enabled: false, key: "right_ctrl", keyCombo: [], edge: "bottom", hidePill: false, mic: "", keepDays: 30, cleanup: false,
-    defaultStyle: "natural", summaryEngine: "claude", openAtLaunch: true, voice: false, voiceOutput: "system", voiceGender: "female", muteOthers: true,
+    defaultStyle: "natural", summaryEngine: "claude", openAtLaunch: true, voice: false, voiceOutput: "system",
+    stt: "parakeet", voiceGender: "female", muteOthers: true,
     oneTapHandsFree: false,
   },
-  models: { parakeet: { state: "missing" }, tts: { state: "missing" }, downloadMb: 691, ttsMb: 81 },
+  models: { parakeet: { state: "missing" }, tunisian: { state: "missing" }, tts: { state: "missing" }, downloadMb: 691, tunisianMb: 172, ttsMb: 351 },
   keys: "ok",
   hasClaudeKey: false,
   hasOpencode: false,

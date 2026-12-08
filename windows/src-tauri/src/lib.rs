@@ -1129,6 +1129,8 @@ pub fn run() {
             flow::flow_models_remove,
             flow::flow_tts_download,
             flow::flow_tts_remove,
+            flow::flow_tunisian_download,
+            flow::flow_tunisian_remove,
             flow::pill_state,
             flow::pill_hot,
             flow::pill_hover,

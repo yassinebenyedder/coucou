@@ -114,6 +114,8 @@ pub struct Prefs {
     pub mute_others: bool,
     /// How Coucou answers out loud: "system", "elevenlabs" or "off".
     pub voice_output: String,
+    /// Which on-device recognizer to use: "parakeet" or "tunisian".
+    pub stt: String,
     /// The ElevenLabs voice: "female" or "male".
     pub voice_gender: String,
     /// One short press of the key starts hands-free dictation, instead of two.
@@ -137,6 +139,7 @@ impl Default for Prefs {
             voice: false,
             mute_others: true,
             voice_output: "system".into(),
+            stt: "parakeet".into(),
             voice_gender: "female".into(),
             one_tap_hands_free: false,
         }

@@ -14,6 +14,9 @@ pub fn normalize(text: &str) -> String {
             'ù' | 'ú' | 'û' | 'ü' => 'u',
             'ÿ' | 'ý' => 'y',
             'ñ' => 'n',
+            'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
+            'ى' => 'ي',
+            'ة' => 'ه',
             c if c.is_alphanumeric() => c,
             _ => ' ',
         };
@@ -100,11 +103,50 @@ fn after_opencode(words: &[&str], norm: &[String]) -> Option<String> {
     None
 }
 
+/// Vosk writes Tunisian Arabic in Arabic script. These are the close forms of
+/// "OK Coucou", "Hey OpenCode" and "OpenCode" it commonly produces.
+fn after_arabic(words: &[&str], norm: &[String]) -> Option<String> {
+    let at = |i: usize| norm.get(i).map(String::as_str);
+    let rest = |n: usize| {
+        words[n..]
+            .join(" ")
+            .trim_start_matches([',', '.', '!', '؟', ' '])
+            .trim()
+            .to_string()
+    };
+    // The short Tunisian wake word: « تونس » on its own.
+    if at(0) == Some("تونس") {
+        return Some(rest(1));
+    }
+    let open = |i: usize| at(i) == Some("اوبن") && at(i + 1) == Some("كود");
+    if open(0) {
+        return Some(rest(2));
+    }
+    if matches!(at(0), Some("هاي" | "هي" | "هيا" | "يا")) && open(1) {
+        return Some(rest(3));
+    }
+    if matches!(at(0), Some("اوكي" | "اوك" | "اوكيه")) {
+        if at(1) == Some("كوكو") {
+            return Some(rest(2));
+        }
+        if open(1) {
+            return Some(rest(3));
+        }
+    }
+    if at(0) == Some("كوكو") {
+        return Some(rest(1));
+    }
+    None
+}
+
 /// When `text` holds the wake phrase, what was said after it (maybe nothing).
 /// The words keep their case and punctuation, as Parakeet wrote them.
 pub fn after_wake(text: &str) -> Option<String> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let norm: Vec<String> = words.iter().map(|w| normalize(w)).collect();
+    if let Some(rest) = after_arabic(&words, &norm) {
+        return Some(rest);
+    }
     // "o.k." and "o k" become two tokens: glue them.
     let mut i = 0;
     while i < norm.len() {
@@ -279,6 +321,9 @@ mod tests {
         assert_eq!(after_wake("Okay, Google."), None);
         assert_eq!(after_wake("on a dit coucou à Paul"), None);
         assert_eq!(after_wake("ok let's go"), None);
+        assert_eq!(after_wake("أوكي كوكو، شنوة حوالك؟").as_deref(), Some("شنوة حوالك؟"));
+        assert_eq!(after_wake("هاي أوبن كود، شنوة الأخبار؟").as_deref(), Some("شنوة الأخبار؟"));
+        assert_eq!(after_wake("أوبن كود").as_deref(), Some(""));
         assert_eq!(normalize("Ça VA, Élodie ?"), "ca va elodie");
     }
 

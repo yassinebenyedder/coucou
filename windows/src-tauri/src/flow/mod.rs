@@ -123,6 +123,7 @@ pub fn setup(app: &AppHandle) {
     app.manage(flow.clone());
     pill::setup(app);
     let prefs = flow.store.lock().unwrap().prefs.clone();
+    speech::set_stt(&prefs.stt);
     pill::update(app, |s| {
         s.edge = pill::edge_name(prefs.edge).into();
         s.hide_idle = prefs.hide_pill;
@@ -514,6 +515,7 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, prefs: Prefs) {
         s.hide_idle = prefs.hide_pill;
         s.key = key_id(prefs.key, &prefs.key_combo);
     });
+    speech::set_stt(&prefs.stt);
     let restart = before.key != prefs.key || before.key_combo != prefs.key_combo;
     if before.enabled && (!prefs.enabled || restart) {
         disable(&app, &flow);
@@ -677,6 +679,16 @@ pub fn flow_tts_download(app: AppHandle) {
 #[tauri::command]
 pub fn flow_tts_remove(app: AppHandle) {
     speech::remove_tts(&app);
+}
+
+#[tauri::command]
+pub fn flow_tunisian_download(app: AppHandle) {
+    speech::download_tunisian(app);
+}
+
+#[tauri::command]
+pub fn flow_tunisian_remove(app: AppHandle) {
+    speech::remove_tunisian(&app);
 }
 
 // ── The pill's page ───────────────────────────────────────────────────────────

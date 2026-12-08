@@ -53,6 +53,8 @@ export interface FlowPrefs {
   /** « OK Coucou »: listen for it and answer with Claude. */
   voice: boolean;
   voiceOutput: VoiceOutput;
+  /** On-device recognizer: Parakeet English or Vosk Tunisian Arabic. */
+  stt: "parakeet" | "tunisian";
   voiceGender: "female" | "male";
   /** The other apps go quiet while Coucou listens to you (Windows). */
   muteOthers: boolean;
@@ -68,8 +70,10 @@ export type ModelState =
 
 export interface ModelsStatus {
   parakeet: ModelState;
+  tunisian: ModelState;
   tts: ModelState;
   downloadMb: number;
+  tunisianMb: number;
   ttsMb: number;
 }
 
@@ -226,6 +230,8 @@ export const FlowBridge = {
   removeModels: () => call<void>("flow_models_remove"),
   downloadTts: () => call<void>("flow_tts_download"),
   removeTts: () => call<void>("flow_tts_remove"),
+  downloadTunisian: () => call<void>("flow_tunisian_download"),
+  removeTunisian: () => call<void>("flow_tunisian_remove"),
 
   notes: () => call<NotesState>("notes_state"),
   startNote: () => callOrThrow<string>("notes_start"),

@@ -46,6 +46,12 @@ futures-util = { version = "0.3", default-features = false, features = ["sink"] 
 # on this computer: sherpa-onnx (Apache-2.0) with NVIDIA's Parakeet, linked
 # statically (onnxruntime included), the models downloaded on the user's click.
 sherpa-onnx = { version = "1.13.8", default-features = false, features = ["static"] }
+# Tunisian Arabic STT: the Vosk runtime (Kaldi) is loaded from a cached
+# libvosk.so; the model is the Vosk small TunAND package. No link-time
+# dependency, so the app still builds without it.
+libloading = "0.7"
+# The Vosk model and runtime arrive as ZIP archives; extract them in the cache.
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
 # The microphone, and the computer's own sound for the Notetaker (WASAPI
 # loopback on Windows, a PulseAudio/PipeWire monitor on Linux). Apache-2.0.
 cpal = "0.18"
